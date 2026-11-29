@@ -27,7 +27,7 @@
 #include <cam_mem_mgr.h>
 #include <cam_subdev.h>
 #include "cam_soc_util.h"
-#if defined(CONFIG_SAMSUNG_OIS_MCU_STM32) || defined(CONFIG_SAMSUNG_OIS_RUMBA_S4)
+#if defined(CONFIG_SAMSUNG_OIS_RUMBA_S4)
 #include <linux/wait.h>
 #include <linux/freezer.h>
 #include <linux/slab.h>
@@ -37,12 +37,8 @@
 #define DEFINE_MSM_MUTEX(mutexname) \
 	static struct mutex mutexname = __MUTEX_INITIALIZER(mutexname)
 
-#if defined(CONFIG_SAMSUNG_OIS_MCU_STM32) || defined(CONFIG_SAMSUNG_OIS_RUMBA_S4)
 #if defined(CONFIG_SAMSUNG_OIS_RUMBA_S4)
-#define MAX_BRIDGE_COUNT (1) /* Bloom uses only one OIS device */
-#else
-#define MAX_BRIDGE_COUNT (2)
-#endif
+#define MAX_BRIDGE_COUNT (1) /* R5 uses only one OIS device */
 #define OIS_VER_SIZE  (8)
 #define NUM_AF_POSITION (512)
 
@@ -55,11 +51,6 @@ struct cam_ois_shift_table_t {
 enum cam_ois_thread_msg_type {
 	CAM_OIS_THREAD_MSG_START,
 	CAM_OIS_THREAD_MSG_APPLY_SETTING,
-#if defined(CONFIG_SAMSUNG_OIS_RUMBA_S4)
-	CAM_OIS_THREAD_MSG_RESET_RUMBA,
-#else
-	CAM_OIS_THREAD_MSG_RESET_MCU,
-#endif
 	CAM_OIS_THREAD_MSG_MAX
 };
 
@@ -167,7 +158,7 @@ struct cam_ois_ctrl_t {
 	enum cci_i2c_master_t cci_i2c_master;
 	enum cci_device_num cci_num;
 	struct cam_subdev v4l2_dev_str;
-#if defined(CONFIG_SAMSUNG_OIS_MCU_STM32) || defined(CONFIG_SAMSUNG_OIS_RUMBA_S4)
+#if defined(CONFIG_SAMSUNG_OIS_RUMBA_S4)
 	struct cam_ois_intf_params bridge_intf[MAX_BRIDGE_COUNT];
 	int bridge_cnt;
 #else
@@ -183,7 +174,7 @@ struct cam_ois_ctrl_t {
 	uint8_t ois_fw_flag;
 	uint8_t is_ois_calib;
 	struct cam_ois_opcode opcode;
-#if defined(CONFIG_SAMSUNG_OIS_MCU_STM32) || defined(CONFIG_SAMSUNG_OIS_RUMBA_S4)
+#if defined(CONFIG_SAMSUNG_OIS_RUMBA_S4)
 	int start_cnt;
 	bool is_power_up;
 	bool is_servo_on;
@@ -212,9 +203,6 @@ struct cam_ois_ctrl_t {
 	sysboot_info_type info;
 	uint32_t reset_ctrl_gpio;
 	uint32_t boot0_ctrl_gpio;
-#endif
-#if defined(CONFIG_SEC_A82XQ_PROJECT)//temp fix for ANR issue
-	bool is_init_done;
 #endif
 };
 

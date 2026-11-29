@@ -23,6 +23,10 @@
 #include "cam_cpas_soc.h"
 
 static uint cam_min_camnoc_ib_bw;
+#if defined(CONFIG_SEC_M51_PROJECT) || defined(CONFIG_SEC_A52Q_PROJECT) || defined(CONFIG_SEC_A72Q_PROJECT) || defined(CONFIG_SEC_M42Q_PROJECT)
+static bool cam_hw_cci_started = false;
+#endif
+
 module_param(cam_min_camnoc_ib_bw, uint, 0644);
 
 int cam_cpas_util_reg_update(struct cam_hw_info *cpas_hw,
@@ -313,6 +317,9 @@ static int cam_cpas_util_axi_setup(struct cam_cpas *cpas_core,
 			goto mnoc_node_get_fail;
 		}
 		axi_port->axi_port_mnoc_node = axi_port_mnoc_node;
+		axi_port->ib_bw_voting_needed =
+			of_property_read_bool(axi_port_node,
+				"ib-bw-voting-needed");
 
 		rc = cam_cpas_util_register_bus_client(soc_info,
 			axi_port_mnoc_node, &axi_port->mnoc_bus);
@@ -662,12 +669,19 @@ static int cam_cpas_util_apply_client_axi_vote(
 		axi_port->camnoc_bus.src, axi_port->camnoc_bus.dst,
 		camnoc_bw, mnoc_bw);
 
-	rc = cam_cpas_util_vote_bus_client_bw(&axi_port->mnoc_bus,
-		mnoc_bw, mnoc_bw, false);
+	if (axi_port->ib_bw_voting_needed)
+		rc = cam_cpas_util_vote_bus_client_bw(&axi_port->mnoc_bus,
+			mnoc_bw, mnoc_bw, false);
+	else
+		rc = cam_cpas_util_vote_bus_client_bw(&axi_port->mnoc_bus,
+			mnoc_bw, 0, false);
+
 	if (rc) {
 		CAM_ERR(CAM_CPAS,
 			"Failed in mnoc vote ab[%llu] ib[%llu] rc=%d",
-			mnoc_bw, mnoc_bw, rc);
+			mnoc_bw,
+			(axi_port->ib_bw_voting_needed ? mnoc_bw : 0),
+			rc);
 		goto unlock_axi_port;
 	}
 
@@ -962,6 +976,28 @@ static int cam_cpas_hw_start(void *hw_priv, void *start_args,
 	if (!CAM_CPAS_CLIENT_VALID(client_indx))
 		return -EINVAL;
 
+#if defined(CONFIG_SEC_M51_PROJECT) || defined(CONFIG_SEC_A52Q_PROJECT) || defined(CONFIG_SEC_A72Q_PROJECT) || defined(CONFIG_SEC_M42Q_PROJECT)
+	if (cam_hw_cci_started && (client_indx == 4) && 
+        (strcmp(cpas_core->cpas_client[client_indx]->data.identifier, "cci") == 0)) {
+		int cnt = 20;
+		while (cnt) {
+			CAM_ERR(CAM_CPAS, "sleep 5ms, cnt[%d]",
+				cnt);
+			msleep(5);
+
+			if (cam_hw_cci_started == false) {
+				CAM_ERR(CAM_CPAS, "Exiting sleep");
+				break;
+			}
+			cnt--;
+		}
+
+		if (cam_hw_cci_started) {
+			CAM_ERR(CAM_CPAS, "CCI resource not released!!!");
+		}
+	}
+#endif
+
 	mutex_lock(&cpas_hw->hw_mutex);
 	mutex_lock(&cpas_core->client_mutex[client_indx]);
 	cpas_client = cpas_core->cpas_client[client_indx];
@@ -1037,6 +1073,12 @@ static int cam_cpas_hw_start(void *hw_priv, void *start_args,
 done:
 	mutex_unlock(&cpas_core->client_mutex[client_indx]);
 	mutex_unlock(&cpas_hw->hw_mutex);
+#if defined(CONFIG_SEC_M51_PROJECT) || defined(CONFIG_SEC_A52Q_PROJECT) || defined(CONFIG_SEC_A72Q_PROJECT) || defined(CONFIG_SEC_M42Q_PROJECT)
+	if ((rc == 0) && (client_indx == 4) &&
+        (strcmp(cpas_client->data.identifier, "cci") == 0)) {
+		cam_hw_cci_started = true;
+	}
+#endif
 	return rc;
 }
 
@@ -1152,6 +1194,12 @@ static int cam_cpas_hw_stop(void *hw_priv, void *stop_args,
 done:
 	mutex_unlock(&cpas_core->client_mutex[client_indx]);
 	mutex_unlock(&cpas_hw->hw_mutex);
+#if defined(CONFIG_SEC_M51_PROJECT) || defined(CONFIG_SEC_A52Q_PROJECT) || defined(CONFIG_SEC_A72Q_PROJECT) || defined(CONFIG_SEC_M42Q_PROJECT)
+	if ((rc == 0) && (client_indx == 4) &&
+        (strcmp(cpas_client->data.identifier, "cci") == 0)) {
+		cam_hw_cci_started = false;
+	}
+#endif
 	return rc;
 }
 

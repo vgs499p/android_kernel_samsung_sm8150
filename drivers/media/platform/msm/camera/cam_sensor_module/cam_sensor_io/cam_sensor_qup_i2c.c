@@ -323,8 +323,7 @@ static int32_t cam_qup_i2c_write(struct camera_io_master *client,
 		CAM_ERR(CAM_SENSOR, "failed rc: %d", rc);
 
 deallocate_buffer:
-	if (buf)
-		kfree(buf);
+	kfree(buf);
 	return rc;
 }
 

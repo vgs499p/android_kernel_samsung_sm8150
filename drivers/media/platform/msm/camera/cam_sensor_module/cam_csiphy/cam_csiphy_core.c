@@ -15,6 +15,8 @@
 #include "cam_csiphy_dev.h"
 #include "cam_csiphy_soc.h"
 #include "cam_common_util.h"
+#include "cam_packet_util.h"
+
 
 #include <soc/qcom/scm.h>
 #include <cam_mem_mgr.h>
@@ -27,21 +29,13 @@
 #define LANE_MASK_2PH 0x1F
 #define LANE_MASK_3PH 0x7
 
-#define SECCAM_TA_NAME "sec_fr"
-#define SECCAM_QSEECOM_SBUFF_SIZE (64 * 1024)
-
-void __iomem *csphy0_base;
-void __iomem *csphy1_base;
-void __iomem *csphy2_base;
-void __iomem *csphy3_base;
-
 static int csiphy_dump;
 module_param(csiphy_dump, int, 0644);
 
-#if 1
-int load_ref_cnt;
-
+#define SECCAM_TA_NAME "sec_fr"
+#define SECCAM_QSEECOM_SBUFF_SIZE (64 * 1024)
 static DEFINE_SPINLOCK(secure_mode_lock);
+int load_ref_cnt;
 
 static int cam_refcnt_status(int rw, bool protect)
 {
@@ -65,6 +59,35 @@ static int cam_refcnt_status(int rw, bool protect)
 	return ret;
 }
 
+static int cam_csiphy_reload_TA(struct qseecom_handle **ta_qseecom_handle)
+{
+	int rc = 0, retry = 0;
+
+	CAM_INFO(CAM_CSIPHY, "[SCM_DBG] Try to recovery");
+	rc = qseecom_shutdown_app(ta_qseecom_handle);
+	if (rc) {
+		CAM_ERR(CAM_CSIPHY, "TA UnLoad failed\n");
+		rc = -EINVAL;
+	}
+	CAM_INFO(CAM_CSIPHY, "[SCM_DBG] 1. TA Unload done");
+	msleep(10);
+
+	do {
+		rc = qseecom_start_app(
+			ta_qseecom_handle,
+			SECCAM_TA_NAME,
+			SECCAM_QSEECOM_SBUFF_SIZE);
+		if (rc == -ENOMEM) {
+			CAM_ERR(CAM_CSIPHY, "[SCM_DBG] retry Loading TA");
+			msleep(10);
+		}
+	} while ((rc == -ENOMEM) && (++retry < 30));
+	CAM_INFO(CAM_CSIPHY, "[SCM_DBG] 2. TA load done");
+	msleep(10);
+
+	return rc;
+}
+
 static int cam_csiphy_notify_secure_mode(struct csiphy_device *csiphy_dev,
 	bool protect, int32_t offset)
 {
@@ -84,7 +107,6 @@ static int cam_csiphy_notify_secure_mode(struct csiphy_device *csiphy_dev,
 		if (cam_refcnt_status(0,0) == 0)
 		{
 			CAM_INFO(CAM_CSIPHY, "Loading TA.....\n");
-#if 1
 			do {
 				rc = qseecom_start_app(
 					&ta_qseecom_handle,
@@ -95,12 +117,7 @@ static int cam_csiphy_notify_secure_mode(struct csiphy_device *csiphy_dev,
 					msleep(10);
 				}
 			} while ((rc == -ENOMEM) && (++retry < 30));
-#else
-			rc = qseecom_start_app(
-				&ta_qseecom_handle,
-				SECCAM_TA_NAME,
-				SECCAM_QSEECOM_SBUFF_SIZE);
-#endif
+
 			if (rc) {
 				CAM_ERR(CAM_CSIPHY, "TA Load failed\n");
 				//ret = -EINVAL;
@@ -124,28 +141,9 @@ static int cam_csiphy_notify_secure_mode(struct csiphy_device *csiphy_dev,
 		if (scm_call2(SCM_SIP_FNID(SCM_SVC_CAMERASS, SECURE_SYSCALL_ID_2),
 			&desc)) {
 			CAM_ERR(CAM_CSIPHY, "scm call to hypervisor failed");
-#if 1
-			CAM_INFO(CAM_CSIPHY, "[SCM_DBG] Try to recovery");
-			rc = qseecom_shutdown_app(&ta_qseecom_handle);
-			if (rc) {
-				CAM_ERR(CAM_CSIPHY, "TA UnLoad failed\n");
-				ret = -EINVAL;
-			}
-			CAM_INFO(CAM_CSIPHY, "[SCM_DBG] 1. TA Unload done");
-			msleep(10);
-
-			do {
-				rc = qseecom_start_app(
-					&ta_qseecom_handle,
-					SECCAM_TA_NAME,
-					SECCAM_QSEECOM_SBUFF_SIZE);
-				if (rc == -ENOMEM) {
-					CAM_ERR(CAM_CSIPHY, "[SCM_DBG] retry Loading TA");
-					msleep(10);
-				}
-			} while ((rc == -ENOMEM) && (++retry < 30));
-			CAM_INFO(CAM_CSIPHY, "[SCM_DBG] 2. TA load done");
-			msleep(10);
+			rc = cam_csiphy_reload_TA(&ta_qseecom_handle);
+			if (rc < 0)
+				CAM_ERR(CAM_CSIPHY, "[SCM_DBG] reload TA failed");
 
 			if (scm_call2(SCM_SIP_FNID(SCM_SVC_CAMERASS, SECURE_SYSCALL_ID_2),
 				&desc)) {
@@ -155,9 +153,6 @@ static int cam_csiphy_notify_secure_mode(struct csiphy_device *csiphy_dev,
 				CAM_ERR(CAM_CSIPHY, "[SCM_DBG] scm call to hypervisor success, recovery success");
 				ret = 0;
 			}
-			CAM_INFO(CAM_CSIPHY, "[SCM_DBG] 3. Recovery routine done %d", ret);
-#endif
-
 		}
 		cam_refcnt_status(1, protect);
 
@@ -175,49 +170,7 @@ static int cam_csiphy_notify_secure_mode(struct csiphy_device *csiphy_dev,
 	CAM_INFO(CAM_CSIPHY, "-- @@ phy : %d, protect : %d, load_ref_cnt %d, ret %d", offset, protect, cam_refcnt_status(0,0), ret);
 
     return ret;
-
-/*
-reload_ta:
-   qseecom_shutdown_app(&ta_qseecom_handle);
-   rc = qseecom_start_app(
-       &ta_qseecom_handle,
-       SECCAM_TA_NAME,
-       SECCAM_QSEECOM_SBUFF_SIZE);
-   if (rc) {
-       CAM_ERR(CAM_CSIPHY, "TA Load failed\n");
-       return -EINVAL;
-   }
-   scm_call2(SCM_SIP_FNID(SCM_SVC_CAMERASS, SECURE_SYSCALL_ID), &desc);
-   if (!load_ref_cnt)
-       qseecom_shutdown_app(&ta_qseecom_handle);
-
-   return 0;
-*/
 }
-#else
-static int cam_csiphy_notify_secure_mode(struct csiphy_device *csiphy_dev,
-	bool protect, int32_t offset)
-{
-	struct scm_desc desc = {0};
-
-	if (offset >= CSIPHY_MAX_INSTANCES) {
-		CAM_ERR(CAM_CSIPHY, "Invalid CSIPHY offset");
-		return -EINVAL;
-	}
-
-	desc.arginfo = SCM_ARGS(2, SCM_VAL, SCM_VAL);
-	desc.args[0] = protect;
-	desc.args[1] = csiphy_dev->csiphy_cpas_cp_reg_mask[offset];
-
-	if (scm_call2(SCM_SIP_FNID(SCM_SVC_CAMERASS, SECURE_SYSCALL_ID_2),
-		&desc)) {
-		CAM_ERR(CAM_CSIPHY, "scm call to hypervisor failed");
-		return -EINVAL;
-	}
-
-	return 0;
-}
-#endif
 
 int32_t cam_csiphy_get_instance_offset(
 	struct csiphy_device *csiphy_dev,
@@ -271,22 +224,6 @@ void cam_csiphy_reset(struct csiphy_device *csiphy_dev)
 			csiphy_dev->ctrl_reg->csiphy_reset_reg[i].delay * 1000
 			+ 10);
 	}
-
-	switch (csiphy_dev->soc_info.index) {
-            case 0:
-                csphy0_base = NULL;
-                break;
-            case 1:
-                csphy1_base = NULL;
-                break;
-            case 2:
-                csphy2_base = NULL;
-                break;
-            case 3:
-                csphy3_base = NULL;
-                break;
-        }
-
 }
 
 int32_t cam_csiphy_update_secure_info(
@@ -327,8 +264,6 @@ int32_t cam_csiphy_update_secure_info(
 		adj_lane_mask = cam_cmd_csiphy_info->lane_mask & LANE_MASK_3PH;
 
 	csiphy_dev->csiphy_info.secure_mode[offset] = 1;
-	CAM_INFO(CAM_CSIPHY, "csiphy_dev->csiphy_info.secure_mode[%d] = %d",
-		offset, csiphy_dev->csiphy_info.secure_mode[offset]);
 
 	csiphy_dev->csiphy_cpas_cp_reg_mask[offset] =
 		adj_lane_mask << (csiphy_dev->soc_info.index *
@@ -344,12 +279,13 @@ int32_t cam_cmd_buf_parser(struct csiphy_device *csiphy_dev,
 {
 	int32_t                 rc = 0;
 	uintptr_t                generic_ptr;
+	uintptr_t                generic_pkt_ptr;
 	struct cam_packet       *csl_packet = NULL;
 	struct cam_cmd_buf_desc *cmd_desc = NULL;
 	uint32_t                *cmd_buf = NULL;
 	struct cam_csiphy_info  *cam_cmd_csiphy_info = NULL;
 	size_t                  len;
-	int32_t                 offset;
+	size_t                  remain_len;
 
 	if (!cfg_dev || !csiphy_dev) {
 		CAM_ERR(CAM_CSIPHY, "Invalid Args");
@@ -357,21 +293,32 @@ int32_t cam_cmd_buf_parser(struct csiphy_device *csiphy_dev,
 	}
 
 	rc = cam_mem_get_cpu_buf((int32_t) cfg_dev->packet_handle,
-		&generic_ptr, &len);
+		&generic_pkt_ptr, &len);
 	if (rc < 0) {
 		CAM_ERR(CAM_CSIPHY, "Failed to get packet Mem address: %d", rc);
 		return rc;
 	}
 
-	if (cfg_dev->offset > len) {
+	remain_len = len;
+	if ((sizeof(struct cam_packet) > len) ||
+		((size_t)cfg_dev->offset >= len - sizeof(struct cam_packet))) {
 		CAM_ERR(CAM_CSIPHY,
-			"offset is out of bounds: offset: %lld len: %zu",
-			cfg_dev->offset, len);
-		return -EINVAL;
+			"Inval cam_packet strut size: %zu, len_of_buff: %zu",
+			 sizeof(struct cam_packet), len);
+		rc = -EINVAL;
+		goto rel_pkt_buf;
 	}
 
+	remain_len -= (size_t)cfg_dev->offset;
 	csl_packet = (struct cam_packet *)
-		(generic_ptr + (uint32_t)cfg_dev->offset);
+		(generic_pkt_ptr + (uint32_t)cfg_dev->offset);
+
+	if (cam_packet_util_validate_packet(csl_packet,
+		remain_len)) {
+		CAM_ERR(CAM_CSIPHY, "Invalid packet params");
+		rc = -EINVAL;
+		goto rel_pkt_buf;
+	}
 
 	cmd_desc = (struct cam_cmd_buf_desc *)
 		((uint32_t *)&csl_packet->payload +
@@ -382,7 +329,15 @@ int32_t cam_cmd_buf_parser(struct csiphy_device *csiphy_dev,
 	if (rc < 0) {
 		CAM_ERR(CAM_CSIPHY,
 			"Failed to get cmd buf Mem address : %d", rc);
-		return rc;
+		goto rel_pkt_buf;
+	}
+
+	if ((len < sizeof(struct cam_csiphy_info)) ||
+		(cmd_desc->offset > (len - sizeof(struct cam_csiphy_info)))) {
+		CAM_ERR(CAM_CSIPHY,
+			"Not enough buffer provided for cam_cisphy_info");
+		rc = -EINVAL;
+		goto rel_pkt_buf;
 	}
 
 	cmd_buf = (uint32_t *)generic_ptr;
@@ -403,21 +358,18 @@ int32_t cam_cmd_buf_parser(struct csiphy_device *csiphy_dev,
 			cam_cmd_csiphy_info->settle_time;
 	csiphy_dev->csiphy_info.data_rate = cam_cmd_csiphy_info->data_rate;
 
-	offset = cam_csiphy_get_instance_offset(csiphy_dev,
-		cfg_dev->dev_handle);
-	if (offset < 0 || offset >= CSIPHY_MAX_INSTANCES) {
-		CAM_ERR(CAM_CSIPHY, "Invalid offset");
-		return -EINVAL;
-	}
-	csiphy_dev->csiphy_info.secure_mode[offset] =
-		CAM_SECURE_MODE_NON_SECURE;
-
-	CAM_INFO(CAM_CSIPHY, "CSIPHY%d secure_mode : %u",
-		csiphy_dev->soc_info.index, cam_cmd_csiphy_info->secure_mode);
-
 	if (cam_cmd_csiphy_info->secure_mode == 1)
 		cam_csiphy_update_secure_info(csiphy_dev,
 			cam_cmd_csiphy_info, cfg_dev);
+
+	if (cam_mem_put_cpu_buf(cmd_desc->mem_handle))
+		CAM_WARN(CAM_CSIPHY, "Failed to put cmd buffer: 0x%x",
+			cmd_desc->mem_handle);
+
+rel_pkt_buf:
+	if (cam_mem_put_cpu_buf((int32_t) cfg_dev->packet_handle))
+		CAM_WARN(CAM_CSIPHY, "Failed to put packet Mem address: 0x%x",
+			 cfg_dev->packet_handle);
 
 	return rc;
 }
@@ -503,23 +455,6 @@ int32_t cam_csiphy_config_dev(struct csiphy_device *csiphy_dev)
 		CAM_ERR(CAM_CSIPHY, "csiphybase NULL");
 		return -EINVAL;
 	}
-
-	switch (csiphy_dev->soc_info.index) {
-            case 0:
-                csphy0_base = csiphybase;
-                break;
-            case 1:
-                csphy1_base = csiphybase;
-                break;
-            case 2:
-                csphy2_base = csiphybase;
-                break;
-            case 3:
-                csphy3_base = csiphybase;
-                break;
-        }
-
-	CAM_INFO(CAM_CSIPHY, "CSI PHY%d base %p", csiphy_dev->soc_info.index, csiphybase);
 
 	if (!csiphy_dev->csiphy_info.csiphy_3phase) {
 		if (csiphy_dev->csiphy_info.combo_mode == 1)
@@ -683,8 +618,6 @@ void cam_csiphy_shutdown(struct csiphy_device *csiphy_dev)
 
 			csiphy_dev->csiphy_info.secure_mode[i] =
 				CAM_SECURE_MODE_NON_SECURE;
-			CAM_INFO(CAM_CSIPHY, "csiphy_dev->csiphy_info.secure_mode[%d] = %d",
-				i, csiphy_dev->csiphy_info.secure_mode[i]);
 
 			csiphy_dev->csiphy_cpas_cp_reg_mask[i] = 0;
 		}
@@ -920,9 +853,6 @@ int32_t cam_csiphy_core_cfg(void *phy_dev,
 
 			csiphy_dev->csiphy_info.secure_mode[offset] =
 				CAM_SECURE_MODE_NON_SECURE;
-			CAM_INFO(CAM_CSIPHY, "csiphy_dev->csiphy_info.secure_mode[%d] = %d",
-				offset, csiphy_dev->csiphy_info.secure_mode[offset]);
-
 			csiphy_dev->csiphy_cpas_cp_reg_mask[offset] = 0;
 
 			goto release_mutex;
@@ -935,8 +865,6 @@ int32_t cam_csiphy_core_cfg(void *phy_dev,
 
 		csiphy_dev->csiphy_info.secure_mode[offset] =
 			CAM_SECURE_MODE_NON_SECURE;
-		CAM_INFO(CAM_CSIPHY, "csiphy_dev->csiphy_info.secure_mode[%d] = %d",
-			offset, csiphy_dev->csiphy_info.secure_mode[offset]);
 
 		csiphy_dev->csiphy_cpas_cp_reg_mask[offset] = 0x0;
 
@@ -1049,9 +977,6 @@ int32_t cam_csiphy_core_cfg(void *phy_dev,
 			goto release_mutex;
 		}
 
-		CAM_INFO(CAM_CSIPHY, "csiphy_dev->csiphy_info.secure_mode[%d] = %d",
-			offset, csiphy_dev->csiphy_info.secure_mode[offset]);
-
 		if (csiphy_dev->csiphy_info.secure_mode[offset] == 1) {
 			rc = cam_csiphy_notify_secure_mode(
 				csiphy_dev,
@@ -1059,8 +984,6 @@ int32_t cam_csiphy_core_cfg(void *phy_dev,
 			if (rc < 0) {
 				csiphy_dev->csiphy_info.secure_mode[offset] =
 					CAM_SECURE_MODE_NON_SECURE;
-				CAM_INFO(CAM_CSIPHY, "csiphy_dev->csiphy_info.secure_mode[%d] = %d",
-					offset, csiphy_dev->csiphy_info.secure_mode[offset]);
 				cam_cpas_stop(csiphy_dev->cpas_handle);
 				goto release_mutex;
 			}

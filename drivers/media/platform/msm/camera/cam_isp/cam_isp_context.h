@@ -1,4 +1,4 @@
-﻿/* Copyright (c) 2017-2018, The Linux Foundation. All rights reserved.
+/* Copyright (c) 2017-2018, The Linux Foundation. All rights reserved.
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 2 and
@@ -101,6 +101,7 @@ struct cam_isp_ctx_irq_ops {
  * @bubble_report:         Flag to track if bubble report is active on
  *                         current request
  * @hw_update_data:        HW update data for this request
+ * @reapply:               True if reapplying after bubble
  *
  */
 struct cam_isp_ctx_req {
@@ -198,7 +199,6 @@ struct cam_isp_context {
 	bool                             split_acquire;
 	uint32_t                         bubble_frame_cnt;
 	uint64_t                         last_sof_timestamp;
-	bool                             last_error_rup;
 };
 
 /**

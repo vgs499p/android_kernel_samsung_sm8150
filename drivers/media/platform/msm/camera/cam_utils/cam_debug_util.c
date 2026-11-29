@@ -98,11 +98,6 @@ const char *cam_get_module_name(unsigned int module_id)
 	case CAM_REQ:
 		name = "CAM-REQ";
 		break;
-#if defined(CONFIG_SAMSUNG_APERTURE)
-	case CAM_APERTURE:
-		name = "CAM-APERTURE";
-		break;
-#endif
 #if defined(CONFIG_USE_CAMERA_HW_BIG_DATA)
 	case CAM_HWB:
 		name = "CAM-HWB";

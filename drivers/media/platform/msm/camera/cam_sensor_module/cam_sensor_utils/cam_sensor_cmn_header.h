@@ -35,13 +35,12 @@
 #define CAM_FLASH_NAME     "cam-flash"
 #define CAM_EEPROM_NAME    "cam-eeprom"
 #define CAM_OIS_NAME       "cam-ois"
-#if defined(CONFIG_SAMSUNG_APERTURE)
-#define CAM_APERTURE_NAME  "cam-aperture"
-#endif
 
 #define MAX_SYSTEM_PIPELINE_DELAY 2
 
 #define CAM_PKT_NOP_OPCODE 127
+
+#define FROM_MODULE_ID_SIZE	10
 
 #if defined(CONFIG_USE_CAMERA_HW_BIG_DATA)
 #define TRUE	1
@@ -148,9 +147,7 @@ enum camera_flash_opcode {
 	CAMERA_SENSOR_FLASH_OP_OFF,
 	CAMERA_SENSOR_FLASH_OP_FIRELOW,
 	CAMERA_SENSOR_FLASH_OP_FIREHIGH,
-#if defined(CONFIG_LEDS_S2MPB02)
-	CAMERA_SENSOR_FLASH_OP_FIRETORCH,
-#endif
+	CAMERA_SENSOR_FLASH_OP_FIRERECORD,
 	CAMERA_SENSOR_FLASH_OP_MAX,
 };
 
@@ -198,9 +195,6 @@ enum sensor_sub_module {
 	SUB_MODULE_CSID,
 	SUB_MODULE_CSIPHY,
 	SUB_MODULE_OIS,
-#if defined(CONFIG_SAMSUNG_APERTURE)
-	SUB_MODULE_APERTURE,
-#endif
 	SUB_MODULE_EXT,
 	SUB_MODULE_MAX,
 };
@@ -214,10 +208,8 @@ enum msm_camera_power_seq_type {
 	SENSOR_VAF_PWDM,
 	SENSOR_CUSTOM_REG1,
 	SENSOR_CUSTOM_REG2,
-	SENSOR_CUSTOM_REG3,
-	SENSOR_CUSTOM_REG4,
-	SENSOR_CUSTOM_REG5,
-	SENSOR_CUSTOM_REG6,
+        SENSOR_CUSTOM_REG3,
+        SENSOR_CUSTOM_REG4,
 	SENSOR_RESET,
 	SENSOR_STANDBY,
 	SENSOR_CUSTOM_GPIO1,
@@ -232,7 +224,6 @@ enum cam_sensor_packet_opcodes {
 	CAM_SENSOR_PACKET_OPCODE_SENSOR_PROBE,
 	CAM_SENSOR_PACKET_OPCODE_SENSOR_CONFIG,
 	CAM_SENSOR_PACKET_OPCODE_SENSOR_STREAMOFF,
-	CAM_SENSOR_PACKET_OPCODE_SENSOR_MODE,
 	CAM_SENSOR_PACKET_OPCODE_SENSOR_NOP = 127
 };
 
@@ -243,22 +234,14 @@ enum cam_actuator_packet_opcodes {
 };
 
 enum cam_eeprom_packet_opcodes {
-	CAM_EEPROM_PACKET_OPCODE_INIT
+	CAM_EEPROM_PACKET_OPCODE_INIT,
+	CAM_EEPROM_WRITE
 };
 
 enum cam_ois_packet_opcodes {
 	CAM_OIS_PACKET_OPCODE_INIT,
 	CAM_OIS_PACKET_OPCODE_OIS_CONTROL
 };
-
-#if defined(CONFIG_SAMSUNG_APERTURE)
-enum cam_aperture_packet_opcodes {
-	CAM_APERTURE_PACKET_OPCODE_INIT,
-	CAM_APERTURE_PACKET_2P4_MODE,
-	CAM_APERTURE_PACKET_1P8_MODE,
-	CAM_APERTURE_PACKET_1P5_MODE
-};
-#endif
 
 enum msm_bus_perf_setting {
 	S_INIT,
@@ -360,8 +343,16 @@ struct cam_sensor_i2c_reg_setting {
 	unsigned short delay;
 };
 
+struct cam_sensor_i2c_seq_reg {
+	uint32_t reg_addr;
+	uint8_t  *reg_data;
+	uint32_t size;
+	enum camera_sensor_i2c_type addr_type;
+};
+
 struct i2c_settings_list {
 	struct cam_sensor_i2c_reg_setting i2c_settings;
+	struct cam_sensor_i2c_seq_reg seq_settings;
 	enum cam_sensor_i2c_cmd_type op_code;
 	struct list_head list;
 };
@@ -460,10 +451,8 @@ enum msm_camera_vreg_name_t {
 	CAM_VAF,
 	CAM_V_CUSTOM1,
 	CAM_V_CUSTOM2,
-	CAM_V_CUSTOM3,
-	CAM_V_CUSTOM4,
-	CAM_V_CUSTOM5,
-	CAM_V_CUSTOM6,
+        CAM_V_CUSTOM3,
+        CAM_V_CUSTOM4,
 	CAM_VREG_MAX,
 };
 

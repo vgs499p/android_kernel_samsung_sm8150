@@ -22,21 +22,14 @@
 #if defined(CONFIG_CAMERA_SYSFS_V2)
 extern char rear_cam_info[150];
 extern char front_cam_info[150];
-#if defined(CONFIG_SAMSUNG_FRONT_DUAL)
-extern char front2_cam_info[150];
-#endif
-#if defined(CONFIG_SAMSUNG_FRONT_TOP)
-extern char front3_cam_info[150];
-#endif
-
-#if defined(CONFIG_SAMSUNG_SECURE_CAMERA)
-extern char iris_cam_info[150];
-#endif
 #if defined(CONFIG_SAMSUNG_REAR_DUAL) || defined(CONFIG_SAMSUNG_REAR_TRIPLE)
 extern char rear2_cam_info[150];
 #endif
 #if defined(CONFIG_SAMSUNG_REAR_TRIPLE)
 extern char rear3_cam_info[150];
+#endif
+#if defined(CONFIG_SEC_A71_PROJECT) || defined(CONFIG_SEC_M51_PROJECT) || defined(CONFIG_SEC_A52Q_PROJECT) || defined(CONFIG_SEC_A72Q_PROJECT) ||  defined(CONFIG_SEC_M42Q_PROJECT)
+extern char rear4_cam_info[150];
 #endif
 #if defined(CONFIG_SAMSUNG_REAR_TOF)
 extern char rear_tof_cam_info[150];
@@ -243,23 +236,6 @@ int32_t cam_sensor_get_sub_module_index(struct device_node *of_node,
 		of_node_put(src_node);
 	}
 
-#if defined(CONFIG_SAMSUNG_APERTURE)
-	src_node = of_parse_phandle(of_node, "aperture-src", 0);
-	if (!src_node) {
-		CAM_DBG(CAM_SENSOR, "src_node NULL");
-	} else {
-		rc = of_property_read_u32(src_node, "cell-index", &val);
-		CAM_DBG(CAM_SENSOR, "aperture cell index %d, rc %d", val, rc);
-		if (rc < 0) {
-			CAM_ERR(CAM_SENSOR, "failed %d",  rc);
-			of_node_put(src_node);
-			return rc;
-		}
-		sensor_info->subdev_id[SUB_MODULE_APERTURE] = val;
-		of_node_put(src_node);
-	}
-#endif
-
 	src_node = of_parse_phandle(of_node, "ois-src", 0);
 	if (!src_node) {
 		CAM_DBG(CAM_SENSOR, "src_node NULL");
@@ -317,11 +293,12 @@ int32_t cam_sensor_get_sub_module_index(struct device_node *of_node,
 static int32_t cam_sensor_driver_get_dt_data(struct cam_sensor_ctrl_t *s_ctrl)
 {
 	int32_t rc = 0;
+#ifdef NEVER
 	int i = 0;
+#endif /* NEVER */
 	struct cam_sensor_board_info *sensordata = NULL;
 	struct device_node *of_node = s_ctrl->of_node;
 	struct cam_hw_soc_info *soc_info = &s_ctrl->soc_info;
-	uint32_t temp = 0;
 
 	s_ctrl->sensordata = kzalloc(sizeof(*sensordata), GFP_KERNEL);
 	if (!s_ctrl->sensordata)
@@ -344,13 +321,6 @@ static int32_t cam_sensor_driver_get_dt_data(struct cam_sensor_ctrl_t *s_ctrl)
 
 	s_ctrl->id = soc_info->index;
 
-	rc = of_property_read_u32(of_node, "slave-addr", &temp);
-	sensordata->slave_info.sensor_slave_addr = (uint16_t)temp;
-	if (rc < 0) {
-		CAM_INFO(CAM_SENSOR, "No slave-addr found");
-		rc = 0;
-	}
-
 	/* Validate cell_id */
 	if (s_ctrl->id >= MAX_CAMERAS) {
 		CAM_ERR(CAM_SENSOR, "Failed invalid cell_id %d", s_ctrl->id);
@@ -359,6 +329,7 @@ static int32_t cam_sensor_driver_get_dt_data(struct cam_sensor_ctrl_t *s_ctrl)
 	}
 
 	/* Store the index of BoB regulator if it is available */
+#ifdef NEVER
 	for (i = 0; i < soc_info->num_rgltr; i++) {
 		if (!strcmp(soc_info->rgltr_name[i],
 			"cam_bob")) {
@@ -384,6 +355,7 @@ static int32_t cam_sensor_driver_get_dt_data(struct cam_sensor_ctrl_t *s_ctrl)
 			}
 		}
 	}
+#endif /* NEVER */
 
 	/* Read subdev info */
 	rc = cam_sensor_get_sub_module_index(of_node, sensordata);
@@ -438,30 +410,22 @@ static int32_t cam_sensor_driver_get_dt_data(struct cam_sensor_ctrl_t *s_ctrl)
 		rc = cam_sensor_get_dt_camera_info(of_node, rear_cam_info);
 	else if (s_ctrl->id == CAMERA_1)
 		rc = cam_sensor_get_dt_camera_info(of_node, front_cam_info);
-#if defined(CONFIG_SAMSUNG_FRONT_DUAL)
-	else if (s_ctrl->id == CAMERA_2)
-		rc = cam_sensor_get_dt_camera_info(of_node, front2_cam_info);
-#endif
-#if defined(CONFIG_SAMSUNG_FRONT_TOP)
-	else if (s_ctrl->id == CAMERA_5)
-		rc = cam_sensor_get_dt_camera_info(of_node, front3_cam_info);
-#endif
-
 #if defined(CONFIG_SAMSUNG_REAR_DUAL) || defined(CONFIG_SAMSUNG_REAR_TRIPLE)
-	else if (s_ctrl->id == CAMERA_3)
+	else if (s_ctrl->id == CAMERA_2)
 		rc = cam_sensor_get_dt_camera_info(of_node, rear2_cam_info);
 #endif
 #if defined(CONFIG_SAMSUNG_REAR_TRIPLE)
-#if defined(CONFIG_SEC_A82XQ_PROJECT)
-	else if (s_ctrl->id == CAMERA_10)
-#else
+	else if (s_ctrl->id == CAMERA_3)
+		rc = cam_sensor_get_dt_camera_info(of_node, rear3_cam_info);
+	/* Added the changes since R5 is triple camera and the macro camera id is 4 - PLM ID : P211006-06816 */
+#if defined(CONFIG_SEC_R5Q_PROJECT) 
 	else if (s_ctrl->id == CAMERA_4)
-#endif
 		rc = cam_sensor_get_dt_camera_info(of_node, rear3_cam_info);
 #endif
-#if defined(CONFIG_SAMSUNG_SECURE_CAMERA)
-	else if (s_ctrl->id == CAMERA_3)
-		rc = cam_sensor_get_dt_camera_info(of_node, iris_cam_info);
+#endif
+#if defined(CONFIG_SEC_A71_PROJECT) || defined(CONFIG_SEC_M51_PROJECT) || defined(CONFIG_SEC_A52Q_PROJECT) || defined(CONFIG_SEC_A72Q_PROJECT) ||  defined(CONFIG_SEC_M42Q_PROJECT)
+	else if (s_ctrl->id == CAMERA_4)
+		rc = cam_sensor_get_dt_camera_info(of_node, rear4_cam_info);
 #endif
 #if defined(CONFIG_SAMSUNG_REAR_TOF)
 	else if (s_ctrl->id == CAMERA_6)
@@ -473,7 +437,8 @@ static int32_t cam_sensor_driver_get_dt_data(struct cam_sensor_ctrl_t *s_ctrl)
 #endif
 	if (rc < 0) {
 		CAM_ERR(CAM_SENSOR, "failed: cam_sensor_get_dt_camera_info for cell-index %d rc %d", s_ctrl->id, rc);
-		goto FREE_SENSOR_DATA;
+                rc = 0;
+		//goto FREE_SENSOR_DATA;
 	}
 #endif
 

@@ -15,20 +15,15 @@
 #include "cam_ois_soc.h"
 #include "cam_ois_core.h"
 #include "cam_debug_util.h"
-#if defined(CONFIG_SAMSUNG_OIS_MCU_STM32)
-#include "cam_ois_mcu_stm32g.h"
-#endif
 #if defined(CONFIG_SAMSUNG_OIS_RUMBA_S4)
 #include "cam_ois_rumba_s4.h"
 #endif
 
-#if defined(CONFIG_SAMSUNG_OIS_MCU_STM32) || defined(CONFIG_SAMSUNG_OIS_RUMBA_S4)
+#if defined(CONFIG_SAMSUNG_OIS_RUMBA_S4)
 struct cam_ois_ctrl_t *g_o_ctrl;
-extern int ois_reset_register(struct ois_sensor_interface *ois);
-#endif
 
-#if defined(CONFIG_SAMSUNG_OIS_MCU_STM32) || defined(CONFIG_SAMSUNG_OIS_RUMBA_S4)
 static struct ois_sensor_interface ois_reset;
+extern int ois_reset_register(struct ois_sensor_interface *ois);
 #endif
 
 static long cam_ois_subdev_ioctl(struct v4l2_subdev *sd,
@@ -174,17 +169,15 @@ static int cam_ois_i2c_driver_probe(struct i2c_client *client,
 	int                          rc = 0;
 	struct cam_ois_ctrl_t       *o_ctrl = NULL;
 	struct cam_ois_soc_private  *soc_private = NULL;
-#if defined(CONFIG_SAMSUNG_OIS_MCU_STM32) || defined(CONFIG_SAMSUNG_OIS_RUMBA_S4)
+#if defined(CONFIG_SAMSUNG_OIS_RUMBA_S4)
 	int i = 0;
 #endif
 
-#if defined(CONFIG_SAMSUNG_OIS_RUMBA_S4)
 	if (client == NULL || id == NULL) {
 		CAM_ERR(CAM_OIS, "Invalid Args client: %pK id: %pK",
 			client, id);
 		return -EINVAL;
 	}
-#endif
 
 	if (!i2c_check_functionality(client->adapter, I2C_FUNC_I2C)) {
 		CAM_ERR(CAM_OIS, "i2c_check_functionality failed");
@@ -230,7 +223,7 @@ static int cam_ois_i2c_driver_probe(struct i2c_client *client,
 
 	o_ctrl->cam_ois_state = CAM_OIS_INIT;
 
-#if defined(CONFIG_SAMSUNG_OIS_MCU_STM32) || defined(CONFIG_SAMSUNG_OIS_RUMBA_S4)
+#if defined(CONFIG_SAMSUNG_OIS_RUMBA_S4)
 	for (i = 0; i < MAX_BRIDGE_COUNT; i++)
 		o_ctrl->bridge_intf[i].device_hdl = -1;
 	o_ctrl->bridge_cnt = 0;
@@ -251,18 +244,11 @@ static int cam_ois_i2c_driver_probe(struct i2c_client *client,
 
 	g_o_ctrl = o_ctrl;
 
-#if defined(CONFIG_SAMSUNG_OIS_MCU_STM32)
 	ois_reset.core = o_ctrl;
-	ois_reset.ois_func = &cam_ois_reset_mcu;
-	ois_reset_register(&ois_reset);
+#if 0	
+	 ois_reset.ois_func = &cam_ois_reset_mcu;
 #endif
-
-#if defined(CONFIG_SAMSUNG_OIS_RUMBA_S4)
-	ois_reset.core = o_ctrl;
-	ois_reset.ois_func = &cam_ois_reset_rumba;
 	ois_reset_register(&ois_reset);
-#endif
-
 #endif
 
 	return rc;
@@ -288,10 +274,16 @@ static int cam_ois_i2c_driver_remove(struct i2c_client *client)
 		return -EINVAL;
 	}
 
+	CAM_INFO(CAM_OIS, "i2c driver remove invoked");
 	soc_info = &o_ctrl->soc_info;
 
 	for (i = 0; i < soc_info->num_clk; i++)
 		devm_clk_put(soc_info->dev, soc_info->clk[i]);
+
+	mutex_lock(&(o_ctrl->ois_mutex));
+	cam_ois_shutdown(o_ctrl);
+	mutex_unlock(&(o_ctrl->ois_mutex));
+	cam_unregister_subdev(&(o_ctrl->v4l2_dev_str));
 
 	soc_private =
 		(struct cam_ois_soc_private *)soc_info->soc_private;
@@ -302,6 +294,7 @@ static int cam_ois_i2c_driver_remove(struct i2c_client *client)
 	power_info->power_setting = NULL;
 	power_info->power_down_setting = NULL;
 	kfree(o_ctrl->soc_info.soc_private);
+	v4l2_set_subdevdata(&o_ctrl->v4l2_dev_str.sd, NULL);
 	kfree(o_ctrl);
 
 	return 0;
@@ -313,7 +306,7 @@ static int32_t cam_ois_platform_driver_probe(
 	int32_t                         rc = 0;
 	struct cam_ois_ctrl_t          *o_ctrl = NULL;
 	struct cam_ois_soc_private     *soc_private = NULL;
-#if defined(CONFIG_SAMSUNG_OIS_MCU_STM32) || defined(CONFIG_SAMSUNG_OIS_RUMBA_S4)
+#if defined(CONFIG_SAMSUNG_OIS_RUMBA_S4)
 	int i = 0;
 #endif
 
@@ -362,16 +355,14 @@ static int32_t cam_ois_platform_driver_probe(
 		CAM_ERR(CAM_OIS, "failed: to update i2c info rc %d", rc);
 		goto unreg_subdev;
 	}
-#if !defined(CONFIG_SAMSUNG_OIS_MCU_STM32) && !defined(CONFIG_SAMSUNG_OIS_RUMBA_S4)
+#if !defined(CONFIG_SAMSUNG_OIS_RUMBA_S4)
 	o_ctrl->bridge_intf.device_hdl = -1;
 #endif
 
 	platform_set_drvdata(pdev, o_ctrl);
-	v4l2_set_subdevdata(&o_ctrl->v4l2_dev_str.sd, o_ctrl);
-
 	o_ctrl->cam_ois_state = CAM_OIS_INIT;
 
-#if defined(CONFIG_SAMSUNG_OIS_MCU_STM32) || defined(CONFIG_SAMSUNG_OIS_RUMBA_S4)
+#if defined(CONFIG_SAMSUNG_OIS_RUMBA_S4)
 	for (i = 0; i < MAX_BRIDGE_COUNT; i++)
 		o_ctrl->bridge_intf[i].device_hdl = -1;
 	o_ctrl->bridge_cnt = 0;
@@ -391,18 +382,9 @@ static int32_t cam_ois_platform_driver_probe(
 
 	g_o_ctrl = o_ctrl;
 
-#if defined(CONFIG_SAMSUNG_OIS_MCU_STM32)
 	ois_reset.core = o_ctrl;
-	ois_reset.ois_func = &cam_ois_reset_mcu;
+//	ois_reset.ois_func = &cam_ois_reset_mcu;
 	ois_reset_register(&ois_reset);
-#endif
-
-#if defined(CONFIG_SAMSUNG_OIS_RUMBA_S4)
-	ois_reset.core = o_ctrl;
-	ois_reset.ois_func = &cam_ois_reset_rumba;
-	ois_reset_register(&ois_reset);
-#endif
-
 #endif
 
 	return rc;
@@ -431,9 +413,15 @@ static int cam_ois_platform_driver_remove(struct platform_device *pdev)
 		return -EINVAL;
 	}
 
+	CAM_INFO(CAM_OIS, "platform driver remove invoked");
 	soc_info = &o_ctrl->soc_info;
 	for (i = 0; i < soc_info->num_clk; i++)
 		devm_clk_put(soc_info->dev, soc_info->clk[i]);
+
+	mutex_lock(&(o_ctrl->ois_mutex));
+	cam_ois_shutdown(o_ctrl);
+	mutex_unlock(&(o_ctrl->ois_mutex));
+	cam_unregister_subdev(&(o_ctrl->v4l2_dev_str));
 
 	soc_private =
 		(struct cam_ois_soc_private *)o_ctrl->soc_info.soc_private;
@@ -445,10 +433,12 @@ static int cam_ois_platform_driver_remove(struct platform_device *pdev)
 	power_info->power_down_setting = NULL;
 	kfree(o_ctrl->soc_info.soc_private);
 	kfree(o_ctrl->io_master_info.cci_client);
+	platform_set_drvdata(pdev, NULL);
+	v4l2_set_subdevdata(&o_ctrl->v4l2_dev_str.sd, NULL);
 	kfree(o_ctrl);
+
 	return 0;
 }
-
 
 static const struct of_device_id cam_ois_dt_match[] = {
 	{ .compatible = "qcom,ois" },

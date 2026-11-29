@@ -17,18 +17,15 @@
 #include "cam_trace.h"
 #include "cam_res_mgr_api.h"
 #include "cam_common_util.h"
-#if defined(CONFIG_SAMSUNG_OIS_MCU_STM32)
-#include "cam_ois_core.h"
-#include "cam_ois_mcu_stm32g.h"
-#endif
-#if defined(CONFIG_SAMSUNG_OIS_RUMBA_S4)
-#include "cam_ois_core.h"
-#include "cam_sensor_i2c.h"
-#include "cam_ois_rumba_s4.h"
+#include "cam_packet_util.h"
+
+#if defined(CONFIG_SAMSUNG_HW_SOFTLANDING)
+#define ACTUATOR_IDLE 0x0
+#define ACTUATOR_BUSY 0x1
 #endif
 
-#if defined(CONFIG_SAMSUNG_OIS_MCU_STM32) || defined(CONFIG_SAMSUNG_OIS_RUMBA_S4)
-extern struct cam_ois_ctrl_t *g_o_ctrl;
+#if defined(CONFIG_SAMSUNG_OIS_RUMBA_S4)
+#include "cam_sensor_i2c.h"
 #endif
 
 int32_t cam_actuator_construct_default_power_setting(
@@ -136,7 +133,7 @@ int32_t cam_actuator_power_up(struct cam_actuator_ctrl_t *a_ctrl)
 			"failed in actuator power up rc %d", rc);
 		return rc;
 	}
-  
+
 #if defined(CONFIG_SAMSUNG_OIS_RUMBA_S4)
 	//skip actuator power up and cci1 init , sensor has been power up and ois has init cci1 master 1
 	a_ctrl->io_master_info.cci_client->cci_subdev =
@@ -151,6 +148,253 @@ int32_t cam_actuator_power_up(struct cam_actuator_ctrl_t *a_ctrl)
 	return rc;
 }
 
+#if defined(CONFIG_SAMSUNG_HW_SOFTLANDING)
+static int32_t cam_actuator_i2c_read(struct cam_actuator_ctrl_t *a_ctrl, uint32_t addr,
+		uint32_t *data,
+        enum camera_sensor_i2c_type addr_type,
+        enum camera_sensor_i2c_type data_type)
+{
+	uint32_t rc = 0;
+
+	if (a_ctrl == NULL) {
+		CAM_ERR(CAM_ACTUATOR, "failed. a_ctrl is NULL");
+		return -EINVAL;
+	}
+
+	rc = camera_io_dev_read(&a_ctrl->io_master_info, addr,
+		(uint32_t *)data, addr_type, data_type);
+	if (rc < 0) {
+		CAM_ERR(CAM_ACTUATOR, "Failed to read 0x%x", addr);
+	}
+
+	return rc;
+}
+
+static int32_t cam_actuator_i2c_write(struct cam_actuator_ctrl_t *a_ctrl, uint32_t reg_addr, 
+		uint32_t reg_data, uint32_t data_type)
+{
+	struct cam_sensor_i2c_reg_setting reg_setting;
+	struct cam_sensor_i2c_reg_array reg_arr;
+	int rc = 0;
+
+	memset(&reg_setting, 0, sizeof(reg_setting));
+	memset(&reg_arr, 0, sizeof(reg_arr));
+
+	if (a_ctrl == NULL) {
+		CAM_ERR(CAM_ACTUATOR, "failed. a_ctrl is NULL");
+		return -EINVAL;
+	}
+
+	reg_setting.size = 1;
+	reg_setting.addr_type = CAMERA_SENSOR_I2C_TYPE_BYTE;
+	reg_setting.data_type = data_type;
+	reg_setting.reg_setting = &reg_arr;
+
+	reg_arr.reg_addr = reg_addr;
+	reg_arr.reg_data = reg_data;
+	rc = camera_io_dev_write(&a_ctrl->io_master_info, &reg_setting);
+
+	if (rc < 0) {
+ 		CAM_ERR(CAM_ACTUATOR, "Failed to random write I2C settings for reg:0x%x data:0x%x err:%d", reg_addr, reg_data, rc);
+	}
+
+	return rc;
+}
+
+static int32_t cam_actuator_get_status(struct cam_actuator_ctrl_t *a_ctrl, uint16_t *info)
+{
+	int32_t rc = 0;
+	uint32_t val = 0;
+
+	rc = cam_actuator_i2c_read(a_ctrl, 0x05, &val, CAMERA_SENSOR_I2C_TYPE_BYTE, CAMERA_SENSOR_I2C_TYPE_BYTE);
+	if (rc < 0) {
+		CAM_ERR(CAM_ACTUATOR, "get status i2c read fail:%d", rc);
+		return -EINVAL;
+	}
+
+	*info = ((val & 0x03) == 0) ? ACTUATOR_IDLE : ACTUATOR_BUSY;
+
+	return rc;
+}
+
+static void cam_actuator_busywait(struct cam_actuator_ctrl_t *a_ctrl)
+{
+	uint16_t info = 0, status_check_count = 0;
+	int32_t rc = 0;
+
+	CAM_INFO(CAM_ACTUATOR, "before to check status");
+	do {
+		rc = cam_actuator_get_status(a_ctrl, &info);
+		if (rc < 0) {
+			CAM_ERR(CAM_ACTUATOR, "cam_actuator_get_status failed:%d", rc);
+		}
+		if  (info) {
+			CAM_DBG(CAM_ACTUATOR, "Busy");
+#if defined(CONFIG_SAMSUNG_ACTUATOR_DW9817)
+			msleep(5);
+#elif defined(CONFIG_SAMSUNG_ACTUATOR_DW9808) || defined(CONFIG_SAMSUNG_ACTUATOR_FP5529)
+			msleep(10);
+#endif
+		}
+	       status_check_count++;
+	} while (info && status_check_count < 8);
+
+	if(status_check_count == 8)
+	   CAM_ERR(CAM_ACTUATOR, "status check failed");
+	else
+	   CAM_INFO(CAM_ACTUATOR, "Idle");
+}
+
+
+#if defined(CONFIG_SAMSUNG_ACTUATOR_DW9817)
+static int32_t cam_actuator_do_soft_landing(struct cam_actuator_ctrl_t *a_ctrl)
+{
+	int32_t rc = 0;
+	uint32_t pos1, pos2;
+	uint32_t position;
+	uint32_t reg_data;
+	int32_t interval = 50;
+	int32_t i;
+	CAM_INFO(CAM_ACTUATOR, "cam_actuator_do_soft_landing() Entry ");
+
+	// Check if IC is off
+	cam_actuator_busywait(a_ctrl);
+	rc = cam_actuator_i2c_read(a_ctrl, 0x02, &reg_data, CAMERA_SENSOR_I2C_TYPE_BYTE, CAMERA_SENSOR_I2C_TYPE_BYTE);
+	if (rc < 0) {
+		CAM_ERR(CAM_ACTUATOR, "IC status - i2c read fail err:%d", rc);
+		return -EINVAL;
+	}
+
+	if ((reg_data & 0x01) == 0x01) {
+		CAM_ERR(CAM_ACTUATOR, "park lens skip for dev:0x%x reg[0x02]:0x%x", a_ctrl->io_master_info.client->addr, reg_data);
+		return rc;
+	}	
+
+	// read DAC value to get position of lens
+	rc = cam_actuator_i2c_read(a_ctrl, 0x03, &pos1, CAMERA_SENSOR_I2C_TYPE_BYTE, CAMERA_SENSOR_I2C_TYPE_BYTE);
+	if (rc < 0) {
+		CAM_ERR(CAM_ACTUATOR, "det pos1 - i2c read fail err:%d", rc);
+		return -EINVAL;
+	}
+
+	rc = cam_actuator_i2c_read(a_ctrl, 0x04, &pos2, CAMERA_SENSOR_I2C_TYPE_BYTE, CAMERA_SENSOR_I2C_TYPE_BYTE);
+	if (rc < 0) {
+		CAM_ERR(CAM_ACTUATOR, "det pos2 - i2c read fail err:%d", rc);
+		return -EINVAL;
+	}
+
+	// PRESET initial position
+	pos1 = pos1 & 0x03;
+	position = ((uint16_t)pos1 << 8) | pos2;
+
+	interval = (int32_t) (512 - position) / 3;
+
+	CAM_INFO(CAM_ACTUATOR, "current position:%d ", position);
+	CAM_INFO(CAM_ACTUATOR, "interval:%d ", interval);
+
+	for(i = 0; i < 3; i++) {
+		position += interval;
+		rc = cam_actuator_i2c_write(a_ctrl, 0x03, position, CAMERA_SENSOR_I2C_TYPE_WORD);
+		if (rc < 0) {
+			CAM_ERR(CAM_ACTUATOR, "preset register - i2c write fail err:%d", rc);
+			return -EINVAL;
+		}
+
+		cam_actuator_busywait(a_ctrl);
+		CAM_ERR(CAM_ACTUATOR, "current position is set to :%d ", position);
+	}
+
+	CAM_DBG(CAM_ACTUATOR, "cam_actuator_do_soft_landing() Exit ");
+	return rc;
+}
+#endif
+
+#if defined(CONFIG_SAMSUNG_ACTUATOR_DW9808) || defined(CONFIG_SAMSUNG_ACTUATOR_FP5529)
+static int32_t cam_actuator_do_soft_landing(struct cam_actuator_ctrl_t *a_ctrl)
+{
+	int32_t rc = 0;
+	uint32_t pos1, pos2;
+	uint32_t position;
+	uint32_t reg_data;
+
+	CAM_INFO(CAM_ACTUATOR, "cam_actuator_do_soft_landing() Entry ");
+
+	// Check if IC is off
+	cam_actuator_busywait(a_ctrl);
+	rc = cam_actuator_i2c_read(a_ctrl, 0x02, &reg_data, CAMERA_SENSOR_I2C_TYPE_BYTE, CAMERA_SENSOR_I2C_TYPE_BYTE);
+	if (rc < 0) {
+		CAM_ERR(CAM_ACTUATOR, "IC status - i2c read fail err:%d", rc);
+		return -EINVAL;
+	}
+
+	if ((reg_data & 0x01) == 0x01) {
+		CAM_ERR(CAM_ACTUATOR, "park lens skip for dev:0x%x reg[0x02]:0x%x", a_ctrl->io_master_info.client->addr, reg_data);
+		return rc;
+	}	
+
+	// read DAC value to get position of lens
+	rc = cam_actuator_i2c_read(a_ctrl, 0x03, &pos1, CAMERA_SENSOR_I2C_TYPE_BYTE, CAMERA_SENSOR_I2C_TYPE_BYTE);
+	if (rc < 0) {
+		CAM_ERR(CAM_ACTUATOR, "det pos1 - i2c read fail err:%d", rc);
+		return -EINVAL;
+	}
+
+	rc = cam_actuator_i2c_read(a_ctrl, 0x04, &pos2, CAMERA_SENSOR_I2C_TYPE_BYTE, CAMERA_SENSOR_I2C_TYPE_BYTE);
+	if (rc < 0) {
+		CAM_ERR(CAM_ACTUATOR, "det pos2 - i2c read fail err:%d", rc);
+		return -EINVAL;
+	}
+
+	// PRESET initial position
+	pos1 = pos1 & 0x03;
+	position = ((uint16_t)pos1 << 8) | pos2;
+
+	CAM_INFO(CAM_ACTUATOR, "current position:%d ", position);
+
+	/*Max position is 1023, keep half of max. lens position*/
+	if( position > 512 ) {
+		position = 512;
+
+		rc = cam_actuator_i2c_write(a_ctrl, 0x03, position - 1, CAMERA_SENSOR_I2C_TYPE_WORD);
+		if (rc < 0) {
+			CAM_ERR(CAM_ACTUATOR, "preset register - i2c write fail err:%d", rc);
+			return -EINVAL;
+		}
+
+		cam_actuator_busywait(a_ctrl);
+		CAM_INFO(CAM_ACTUATOR, "current position is set to :%d ", position);
+	}
+	rc = cam_actuator_i2c_write(a_ctrl, 0x0A,  ((position >> 1) - 1), CAMERA_SENSOR_I2C_TYPE_BYTE);
+	if (rc < 0) {
+		CAM_ERR(CAM_ACTUATOR, "preset register - i2c write fail err:%d", rc);
+		return -EINVAL;
+	}
+
+	CAM_INFO(CAM_ACTUATOR, "preset initial position:%d ", position);
+
+	// NRC Time Setting
+	cam_actuator_i2c_write(a_ctrl, 0x0C, 0x85,CAMERA_SENSOR_I2C_TYPE_BYTE);
+	if (rc < 0) {
+		CAM_ERR(CAM_ACTUATOR, "nrc timing issue- i2c write fail err:%d", rc);
+		return -EINVAL;
+	}
+
+	// Enable - softlanding
+	cam_actuator_i2c_write(a_ctrl, 0x0B, 0x01,CAMERA_SENSOR_I2C_TYPE_BYTE);
+	if (rc < 0) {
+		CAM_ERR(CAM_ACTUATOR, "softlanding register configuration failed, rc:%d", rc);
+		return -EINVAL;
+	}
+
+	// Check if busy -> wait
+	cam_actuator_busywait(a_ctrl);
+	CAM_DBG(CAM_ACTUATOR, "cam_actuator_do_soft_landing() Exit ");
+
+	return rc;
+}
+#endif
+#endif
+
 int32_t cam_actuator_power_down(struct cam_actuator_ctrl_t *a_ctrl)
 {
 	int32_t rc = 0;
@@ -163,6 +407,14 @@ int32_t cam_actuator_power_down(struct cam_actuator_ctrl_t *a_ctrl)
 		return -EINVAL;
 	}
 
+#if defined(CONFIG_SAMSUNG_HW_SOFTLANDING)
+	rc = cam_actuator_do_soft_landing(a_ctrl);
+	if (rc < 0) {
+		CAM_ERR(CAM_ACTUATOR, "actuator soft landing is failed:%d", rc);
+		// Even if Soft landing fails, we must Power_down
+	}
+#endif
+
 	soc_private =
 		(struct cam_actuator_soc_private *)a_ctrl->soc_info.soc_private;
 	power_info = &soc_private->power_info;
@@ -173,12 +425,7 @@ int32_t cam_actuator_power_down(struct cam_actuator_ctrl_t *a_ctrl)
 		return -EINVAL;
 	}
 	CAM_INFO(CAM_ACTUATOR, "ABOUT TO POWER DOWN at slot:%d", soc_info->index);
-
-#if defined(CONFIG_SAMSUNG_FORCE_DISABLE_REGULATOR)
-	rc = cam_sensor_util_power_down(power_info, soc_info, FALSE);
-#else
 	rc = cam_sensor_util_power_down(power_info, soc_info);
-#endif
 	if (rc) {
 		CAM_ERR(CAM_ACTUATOR, "power down the core is failed:%d", rc);
 		return rc;
@@ -254,12 +501,12 @@ static int32_t cam_actuator_i2c_modes_util(
 }
 
 int32_t cam_actuator_slaveInfo_pkt_parser(struct cam_actuator_ctrl_t *a_ctrl,
-	uint32_t *cmd_buf)
+	uint32_t *cmd_buf, size_t len)
 {
 	int32_t rc = 0;
 	struct cam_cmd_i2c_info *i2c_info;
 
-	if (!a_ctrl || !cmd_buf) {
+	if (!a_ctrl || !cmd_buf || (len < sizeof(struct cam_cmd_i2c_info))) {
 		CAM_ERR(CAM_ACTUATOR, "Invalid Args");
 		return -EINVAL;
 	}
@@ -293,11 +540,6 @@ int32_t cam_actuator_apply_settings(struct cam_actuator_ctrl_t *a_ctrl,
 {
 	struct i2c_settings_list *i2c_list;
 	int32_t rc = 0;
-#if defined(CONFIG_SAMSUNG_OIS_MCU_STM32) || defined(CONFIG_SAMSUNG_OIS_RUMBA_S4)
-	int i = 0;
-	int size = 0;
-	int position = 0;
-#endif
 
 #if defined(CONFIG_USE_CAMERA_HW_BIG_DATA)
 	struct cam_hw_param *hw_param = NULL;
@@ -382,34 +624,6 @@ int32_t cam_actuator_apply_settings(struct cam_actuator_ctrl_t *a_ctrl,
 				"Success:request ID: %d",
 				i2c_set->request_id);
 		}
-#if defined(CONFIG_SAMSUNG_OIS_MCU_STM32) || defined(CONFIG_SAMSUNG_OIS_RUMBA_S4)
-		if (a_ctrl->soc_info.index != 1) { //not apply on front case
-			size = i2c_list->i2c_settings.size;
-			for (i = 0; i < size; i++) {
-				if (i2c_list->i2c_settings.reg_setting[i].reg_addr == 0x00) {
-					position = i2c_list->i2c_settings.reg_setting[i].reg_data >> 7; //using word data
-					CAM_DBG(CAM_ACTUATOR, "Position : %d\n", position);
-					break;
-				}
-			}
-
-			if (g_o_ctrl != NULL) {
-				mutex_lock(&(g_o_ctrl->ois_mutex));
-				if (position >= 0 && position < 512){
-#if defined(CONFIG_SAMSUNG_OIS_MCU_STM32)
-					// 1bit right shift af position, because OIS use 8bit af position
-					cam_ois_shift_calibration(g_o_ctrl, (position >> 1), a_ctrl->soc_info.index);
-#else
-					// Rumba OIS uses 9bit af position
-					cam_ois_shift_calibration(g_o_ctrl, position, a_ctrl->soc_info.index);
-#endif
-				}
-				else
-					CAM_ERR(CAM_ACTUATOR, "Position is invalid %d \n", position);
-				mutex_unlock(&(g_o_ctrl->ois_mutex));
-			}
-		}
-#endif
 	}
 
 	return rc;
@@ -547,10 +761,11 @@ int32_t cam_actuator_i2c_pkt_parse(struct cam_actuator_ctrl_t *a_ctrl,
 	int32_t  i = 0;
 	uint32_t total_cmd_buf_in_bytes = 0;
 	size_t   len_of_buff = 0;
+	size_t   remain_len = 0;
 	uint32_t *offset = NULL;
 	uint32_t *cmd_buf = NULL;
 	uintptr_t generic_ptr;
-	int32_t  SLEEP_MS = 10;
+	uintptr_t generic_pkt_ptr;
 	struct common_header      *cmm_hdr = NULL;
 	struct cam_control        *ioctl_ctrl = NULL;
 	struct cam_packet         *csl_packet = NULL;
@@ -560,9 +775,7 @@ int32_t cam_actuator_i2c_pkt_parse(struct cam_actuator_ctrl_t *a_ctrl,
 	struct cam_cmd_buf_desc   *cmd_desc = NULL;
 	struct cam_actuator_soc_private *soc_private = NULL;
 	struct cam_sensor_power_ctrl_t  *power_info = NULL;
-#if defined(CONFIG_SAMSUNG_ACTUATOR_DW9808)// Actuator DW9808 specific changes
-	static int32_t dw9808_init_apply_setting;
-#endif
+	int32_t retry = 0;
 
 	if (!a_ctrl || !arg) {
 		CAM_ERR(CAM_ACTUATOR, "Invalid Args");
@@ -580,23 +793,36 @@ int32_t cam_actuator_i2c_pkt_parse(struct cam_actuator_ctrl_t *a_ctrl,
 		sizeof(config)))
 		return -EFAULT;
 	rc = cam_mem_get_cpu_buf(config.packet_handle,
-		&generic_ptr, &len_of_buff);
+		&generic_pkt_ptr, &len_of_buff);
 	if (rc < 0) {
 		CAM_ERR(CAM_ACTUATOR, "Error in converting command Handle %d",
 			rc);
 		return rc;
 	}
 
-	if (config.offset > len_of_buff) {
+	remain_len = len_of_buff;
+	if ((sizeof(struct cam_packet) > len_of_buff) ||
+		((size_t)config.offset >= len_of_buff -
+		sizeof(struct cam_packet))) {
 		CAM_ERR(CAM_ACTUATOR,
-			"offset is out of bounds: offset: %lld len: %zu",
-			config.offset, len_of_buff);
-		return -EINVAL;
+			"Inval cam_packet strut size: %zu, len_of_buff: %zu",
+			 sizeof(struct cam_packet), len_of_buff);
+		rc = -EINVAL;
+		goto rel_pkt_buf;
 	}
 
-	csl_packet =
-		(struct cam_packet *)(generic_ptr + (uint32_t)config.offset);
-	CAM_DBG(CAM_ACTUATOR, "Pkt opcode: %d", csl_packet->header.op_code);
+	remain_len -= (size_t)config.offset;
+	csl_packet = (struct cam_packet *)
+			(generic_pkt_ptr + (uint32_t)config.offset);
+
+	if (cam_packet_util_validate_packet(csl_packet,
+		remain_len)) {
+		CAM_ERR(CAM_ACTUATOR, "Invalid packet params");
+		rc = -EINVAL;
+		goto rel_pkt_buf;
+	}
+
+	CAM_DBG(CAM_ACTUATOR, "Pkt opcode: %d",	csl_packet->header.op_code);
 
 	if ((csl_packet->header.op_code & 0xFFFFFF) !=
 		CAM_ACTUATOR_PACKET_OPCODE_INIT &&
@@ -605,7 +831,8 @@ int32_t cam_actuator_i2c_pkt_parse(struct cam_actuator_ctrl_t *a_ctrl,
 		CAM_DBG(CAM_ACTUATOR,
 			"reject request %lld, last request to flush %lld",
 			csl_packet->header.request_id, a_ctrl->last_flush_req);
-		return -EINVAL;
+		rc = -EINVAL;
+		goto rel_pkt_buf;
 	}
 
 	if (csl_packet->header.request_id > a_ctrl->last_flush_req)
@@ -626,13 +853,22 @@ int32_t cam_actuator_i2c_pkt_parse(struct cam_actuator_ctrl_t *a_ctrl,
 					&generic_ptr, &len_of_buff);
 			if (rc < 0) {
 				CAM_ERR(CAM_ACTUATOR, "Failed to get cpu buf");
-				return rc;
+				goto rel_pkt_buf;
 			}
 			cmd_buf = (uint32_t *)generic_ptr;
 			if (!cmd_buf) {
 				CAM_ERR(CAM_ACTUATOR, "invalid cmd buf");
-				return -EINVAL;
+				goto rel_cmd_buf;
 			}
+			if ((len_of_buff < sizeof(struct common_header)) ||
+				(cmd_desc[i].offset > (len_of_buff -
+				sizeof(struct common_header)))) {
+				CAM_ERR(CAM_ACTUATOR,
+					"Invalid length for sensor cmd");
+				rc = -EINVAL;
+				goto rel_cmd_buf;
+			}
+			remain_len = len_of_buff - cmd_desc[i].offset;
 			cmd_buf += cmd_desc[i].offset / sizeof(uint32_t);
 			cmm_hdr = (struct common_header *)cmd_buf;
 
@@ -641,11 +877,11 @@ int32_t cam_actuator_i2c_pkt_parse(struct cam_actuator_ctrl_t *a_ctrl,
 				CAM_DBG(CAM_ACTUATOR,
 					"Received slave info buffer");
 				rc = cam_actuator_slaveInfo_pkt_parser(
-					a_ctrl, cmd_buf);
+					a_ctrl, cmd_buf, remain_len);
 				if (rc < 0) {
 					CAM_ERR(CAM_ACTUATOR,
 					"Failed to parse slave info: %d", rc);
-					return rc;
+					goto rel_cmd_buf;
 				}
 				break;
 			case CAMERA_SENSOR_CMD_TYPE_PWR_UP:
@@ -655,12 +891,12 @@ int32_t cam_actuator_i2c_pkt_parse(struct cam_actuator_ctrl_t *a_ctrl,
 				rc = cam_sensor_update_power_settings(
 					cmd_buf,
 					total_cmd_buf_in_bytes,
-					power_info);
+					power_info, remain_len);
 				if (rc) {
 					CAM_ERR(CAM_ACTUATOR,
 					"Failed:parse power settings: %d",
 					rc);
-					return rc;
+					goto rel_cmd_buf;
 				}
 				break;
 			default:
@@ -680,10 +916,14 @@ int32_t cam_actuator_i2c_pkt_parse(struct cam_actuator_ctrl_t *a_ctrl,
 					CAM_ERR(CAM_ACTUATOR,
 					"Failed:parse init settings: %d",
 					rc);
-					return rc;
+					goto rel_cmd_buf;
 				}
 				break;
 			}
+			if (cam_mem_put_cpu_buf(cmd_desc[i].mem_handle))
+				CAM_WARN(CAM_ACTUATOR,
+					"Failed to put cpu buf: 0x%x",
+					cmd_desc[i].mem_handle);
 		}
 
 		if (a_ctrl->cam_act_state == CAM_ACTUATOR_ACQUIRE) {
@@ -691,36 +931,27 @@ int32_t cam_actuator_i2c_pkt_parse(struct cam_actuator_ctrl_t *a_ctrl,
 			if (rc < 0) {
 				CAM_ERR(CAM_ACTUATOR,
 					" Actuator Power up failed");
-				return rc;
+				goto rel_pkt_buf;
 			}
 			a_ctrl->cam_act_state = CAM_ACTUATOR_CONFIG;
-#if defined(CONFIG_SAMSUNG_ACTUATOR_DW9808)// Actuator DW9808 specific changes
-			dw9808_init_apply_setting = 1;
-#endif
 		}
-		/* Actuator i2c can start at least 10 ms after power on according to spec. */
-		if (SLEEP_MS > 20) // due to deviation of msleep
-			msleep(SLEEP_MS);
-		else if (SLEEP_MS)
-			usleep_range(SLEEP_MS * 1000, (SLEEP_MS * 1000) + 1000);
 
-#if defined(CONFIG_SAMSUNG_ACTUATOR_DW9808)// Actuator DW9808 specific changes
-		if(dw9808_init_apply_setting) {
-			rc = cam_actuator_init(a_ctrl,
-				&a_ctrl->i2c_data.init_settings);
-			dw9808_init_apply_setting = 0;
-		} else {
+		for (retry = 0; retry < 3; retry++)
+		{
 			rc = cam_actuator_apply_settings(a_ctrl,
 				&a_ctrl->i2c_data.init_settings);
+			if (rc < 0) {
+				CAM_ERR(CAM_ACTUATOR, "Cannot apply Init settings, retry %d", retry);
+				cam_actuator_power_down(a_ctrl);
+				msleep(20);
+				cam_actuator_power_up(a_ctrl);
+			} else {
+				break;
+			}
 		}
-#else
-		rc = cam_actuator_apply_settings(a_ctrl,
-			&a_ctrl->i2c_data.init_settings);
-#endif
-
 		if (rc < 0) {
 			CAM_ERR(CAM_ACTUATOR, "Cannot apply Init settings");
-			return rc;
+			goto rel_pkt_buf;
 		}
 
 		/* Delete the request even if the apply is failed */
@@ -737,7 +968,7 @@ int32_t cam_actuator_i2c_pkt_parse(struct cam_actuator_ctrl_t *a_ctrl,
 			CAM_WARN(CAM_ACTUATOR,
 				"Not in right state to move lens: %d",
 				a_ctrl->cam_act_state);
-			return rc;
+			goto rel_pkt_buf;
 		}
 		a_ctrl->setting_apply_state = ACT_APPLY_SETTINGS_NOW;
 
@@ -757,7 +988,7 @@ int32_t cam_actuator_i2c_pkt_parse(struct cam_actuator_ctrl_t *a_ctrl,
 		if (rc < 0) {
 			CAM_ERR(CAM_ACTUATOR,
 				"Auto move lens parsing failed: %d", rc);
-			return rc;
+			goto rel_pkt_buf;
 		}
 		cam_actuator_update_req_mgr(a_ctrl, csl_packet);
 		break;
@@ -767,7 +998,7 @@ int32_t cam_actuator_i2c_pkt_parse(struct cam_actuator_ctrl_t *a_ctrl,
 			CAM_WARN(CAM_ACTUATOR,
 				"Not in right state to move lens: %d",
 				a_ctrl->cam_act_state);
-			return rc;
+			goto rel_pkt_buf;
 		}
 
 		a_ctrl->setting_apply_state = ACT_APPLY_SETTINGS_LATER;
@@ -788,7 +1019,7 @@ int32_t cam_actuator_i2c_pkt_parse(struct cam_actuator_ctrl_t *a_ctrl,
 		if (rc < 0) {
 			CAM_ERR(CAM_ACTUATOR,
 				"Manual move lens parsing failed: %d", rc);
-			return rc;
+			goto rel_pkt_buf;
 		}
 
 		cam_actuator_update_req_mgr(a_ctrl, csl_packet);
@@ -798,12 +1029,31 @@ int32_t cam_actuator_i2c_pkt_parse(struct cam_actuator_ctrl_t *a_ctrl,
 			CAM_WARN(CAM_ACTUATOR,
 				"Received NOP packets in invalid state: %d",
 				a_ctrl->cam_act_state);
-			return -EINVAL;
+			goto rel_pkt_buf;
 		}
-
 		cam_actuator_update_req_mgr(a_ctrl, csl_packet);
 		break;
+	default:
+		CAM_ERR(CAM_ACTUATOR, "Wrong Opcode: %d",
+			csl_packet->header.op_code & 0xFFFFFF);
+		rc = -EINVAL;
+		goto rel_pkt_buf;
 	}
+
+	if (cam_mem_put_cpu_buf(config.packet_handle))
+		CAM_WARN(CAM_ACTUATOR, "Fail to put cmd buffer: 0x%x",
+			config.packet_handle);
+
+	return rc;
+
+rel_cmd_buf:
+	if (cam_mem_put_cpu_buf(cmd_desc[i].mem_handle))
+		CAM_WARN(CAM_ACTUATOR, "Fail to put cmd buffer: 0x%x",
+			cmd_desc[i].mem_handle);
+rel_pkt_buf:
+	if (cam_mem_put_cpu_buf(config.packet_handle))
+		CAM_WARN(CAM_ACTUATOR, "Fail to put cmd buffer: 0x%x",
+			config.packet_handle);
 
 	return rc;
 }
@@ -897,8 +1147,6 @@ int32_t cam_actuator_driver_cmd(struct cam_actuator_ctrl_t *a_ctrl,
 		bridge_params.media_entity_flag = 0;
 		bridge_params.priv = a_ctrl;
 
-		bridge_params.dev_id = CAM_ACTUATOR;
-
 		actuator_acq_dev.device_handle =
 			cam_create_device_hdl(&bridge_params);
 		a_ctrl->bridge_intf.device_hdl = actuator_acq_dev.device_handle;
@@ -991,11 +1239,6 @@ int32_t cam_actuator_driver_cmd(struct cam_actuator_ctrl_t *a_ctrl,
 			a_ctrl->cam_act_state);
 			goto release_mutex;
 		}
-#if defined(CONFIG_SAMSUNG_ACTUATOR_AK7377)
-		if (a_ctrl->soc_info.index == CAMERA_2) { // Apply only to TELE
-			cam_actuator_to_wakeup(a_ctrl);
-		}
-#endif
 		a_ctrl->cam_act_state = CAM_ACTUATOR_START;
 		a_ctrl->last_flush_req = 0;
 	}
@@ -1004,6 +1247,7 @@ int32_t cam_actuator_driver_cmd(struct cam_actuator_ctrl_t *a_ctrl,
 		struct i2c_settings_array *i2c_set = NULL;
 		int i;
 		CAM_INFO(CAM_ACTUATOR, "CAM_STOP_DEV");
+
 		if (a_ctrl->cam_act_state != CAM_ACTUATOR_START) {
 			rc = -EINVAL;
 			CAM_WARN(CAM_ACTUATOR,
@@ -1011,11 +1255,7 @@ int32_t cam_actuator_driver_cmd(struct cam_actuator_ctrl_t *a_ctrl,
 			a_ctrl->cam_act_state);
 			goto release_mutex;
 		}
-#if defined(CONFIG_SAMSUNG_ACTUATOR_AK7377)
-		if (a_ctrl->soc_info.index == CAMERA_2) { // Apply only to TELE
-			cam_actuator_to_sleep(a_ctrl);
-		}
-#endif
+
 		for (i = 0; i < MAX_PER_FRAME_ARRAY; i++) {
 			i2c_set = &(a_ctrl->i2c_data.per_frame[i]);
 
@@ -1032,7 +1272,6 @@ int32_t cam_actuator_driver_cmd(struct cam_actuator_ctrl_t *a_ctrl,
 	}
 		break;
 	case CAM_CONFIG_DEV: {
-		CAM_DBG(CAM_ACTUATOR, "CAM_CONFIG_DEV");
 		a_ctrl->setting_apply_state =
 			ACT_APPLY_SETTINGS_LATER;
 		rc = cam_actuator_i2c_pkt_parse(a_ctrl, arg);
@@ -1129,353 +1368,6 @@ int32_t cam_actuator_flush_request(struct cam_req_mgr_flush_request *flush_req)
 	mutex_unlock(&(a_ctrl->actuator_mutex));
 	return rc;
 }
-
-/* Actuator DW9808 specific changes */
-#if defined(CONFIG_SAMSUNG_ACTUATOR_DW9808)
-int16_t cam_actuator_init(struct cam_actuator_ctrl_t *a_ctrl,
-	struct i2c_settings_array *i2c_set)
-{
-	struct cam_sensor_i2c_reg_setting reg_setting;
-	int rc = 0;
-	int size = 0;
-	CAM_INFO(CAM_ACTUATOR, " Entry ");
-
-	if (a_ctrl == NULL || i2c_set == NULL ) {
-		CAM_ERR(CAM_ACTUATOR, "Invalid Args");
-		return -EINVAL;
-	}
-
-	if (i2c_set->is_settings_valid != 1) {
-		CAM_ERR(CAM_ACTUATOR, " Invalid settings");
-		return -EINVAL;
-	}
-
-	memset(&reg_setting, 0, sizeof(reg_setting));
-
-	reg_setting.reg_setting = kmalloc(sizeof(struct cam_sensor_i2c_reg_array) * 4, GFP_KERNEL);
-	if (!reg_setting.reg_setting) {
-		return -ENOMEM;
-	}
-	memset(reg_setting.reg_setting, 0, sizeof(struct cam_sensor_i2c_reg_array));
-
-	reg_setting.reg_setting[size].reg_addr = 0x02;
-	reg_setting.reg_setting[size].reg_data = 0x01;
-	size++;
-
-	reg_setting.reg_setting[size].reg_addr = 0x02;
-	reg_setting.reg_setting[size].reg_data = 0x00;
-	size++;
-
-	reg_setting.size = size;
-	reg_setting.addr_type = CAMERA_SENSOR_I2C_TYPE_BYTE;
-	reg_setting.data_type = CAMERA_SENSOR_I2C_TYPE_BYTE;
-
-	rc = camera_io_dev_write(&a_ctrl->io_master_info, &reg_setting);
-	if (rc < 0)
-		CAM_ERR(CAM_ACTUATOR,
-			"Failed to random write 0x01 I2C settings: %d",
-			rc);
-	usleep_range(5000, 5000);
-
-	memset(reg_setting.reg_setting, 0, sizeof(struct cam_sensor_i2c_reg_array));
-	size = 0;
-	rc = 0;
-
-	reg_setting.reg_setting[size].reg_addr = 0x06;
-	reg_setting.reg_setting[size].reg_data = 0x611F;
-	size++;
-
-	reg_setting.size = size;
-	reg_setting.addr_type = CAMERA_SENSOR_I2C_TYPE_BYTE;
-	reg_setting.data_type = CAMERA_SENSOR_I2C_TYPE_WORD;
-	rc = camera_io_dev_write(&a_ctrl->io_master_info, &reg_setting);
-	if (rc < 0)
-		CAM_ERR(CAM_ACTUATOR,
-			"Failed to random write 0x611F I2C settings: %d",
-			rc);
-	usleep_range(1000, 1000);
-
-	memset(reg_setting.reg_setting, 0, sizeof(struct cam_sensor_i2c_reg_array));
-	size = 0;
-	rc = 0;
-
-	reg_setting.reg_setting[size].reg_addr = 0x02;
-	reg_setting.reg_setting[size].reg_data = 0x02;
-	size++;
-
-	reg_setting.size = size;
-	reg_setting.addr_type = CAMERA_SENSOR_I2C_TYPE_BYTE;
-	reg_setting.data_type = CAMERA_SENSOR_I2C_TYPE_BYTE;
-	rc = camera_io_dev_write(&a_ctrl->io_master_info, &reg_setting);
-	if (rc < 0)
-		CAM_ERR(CAM_ACTUATOR,
-			"Failed to random write 0x00FA I2C settings: %d",
-			rc);
-	usleep_range(1000, 1000);
-
-	memset(reg_setting.reg_setting, 0, sizeof(struct cam_sensor_i2c_reg_array));
-	size = 0;
-	rc = 0;
-
-	reg_setting.reg_setting[size].reg_addr = 0x03;
-	reg_setting.reg_setting[size].reg_data = 0x012B;
-	size++;
-
-	reg_setting.size = size;
-	reg_setting.addr_type = CAMERA_SENSOR_I2C_TYPE_BYTE;
-	reg_setting.data_type = CAMERA_SENSOR_I2C_TYPE_WORD;
-	rc = camera_io_dev_write(&a_ctrl->io_master_info, &reg_setting);
-	if (rc < 0)
-		CAM_ERR(CAM_ACTUATOR,
-			"Failed to random write 0x012B I2C settings: %d",
-			rc);
-	usleep_range(10000, 11000);
-
-
-	if (reg_setting.reg_setting) {
-		kfree(reg_setting.reg_setting);
-		reg_setting.reg_setting = NULL;
-	}
-	CAM_INFO(CAM_ACTUATOR, " Exit ");
-
-	return rc;
-}
-#endif
-
-#if defined(CONFIG_SAMSUNG_ACTUATOR_AK7377)
-/***** To support soft landing AK7377 *****/
-int16_t cam_actuator_to_sleep(struct cam_actuator_ctrl_t *a_ctrl)
-{
-	struct cam_sensor_i2c_reg_setting reg_setting;
-	int rc = 0;
-	int size = 0;
-	CAM_INFO(CAM_ACTUATOR, " Entry ");
-
-	memset(&reg_setting, 0, sizeof(reg_setting));
-	if (a_ctrl == NULL) {
-		CAM_ERR(CAM_ACTUATOR, "failed. a_ctrl is NULL");
-		return -EINVAL;
-	}
-
-	reg_setting.reg_setting = kmalloc(sizeof(struct cam_sensor_i2c_reg_array) * 4, GFP_KERNEL);
-	if (!reg_setting.reg_setting) {
-		return -ENOMEM;
-	}
-	memset(reg_setting.reg_setting, 0, sizeof(struct cam_sensor_i2c_reg_array));
-
-	/* SET Position - 0x3200 */
-	reg_setting.reg_setting[size].reg_addr = 0x00;
-	reg_setting.reg_setting[size].reg_data = 0x3200;
-	size++;
-
-	reg_setting.size = size;
-	reg_setting.addr_type = CAMERA_SENSOR_I2C_TYPE_BYTE;
-	reg_setting.data_type = CAMERA_SENSOR_I2C_TYPE_WORD;
-
-	rc = camera_io_dev_write(&a_ctrl->io_master_info, &reg_setting);
-	if (rc < 0)
-		CAM_ERR(CAM_ACTUATOR,
-			"Failed to random write 0x3200 I2C settings: %d",
-			rc);
-	msleep(20);
-
-	memset(reg_setting.reg_setting, 0, sizeof(struct cam_sensor_i2c_reg_array));
-	size = 0;
-	rc = 0;
-
-	/* SET Position - 0x0000 */
-	reg_setting.reg_setting[size].reg_addr = 0x00;
-	reg_setting.reg_setting[size].reg_data = 0x0000;
-	size++;
-
-	reg_setting.size = size;
-	reg_setting.addr_type = CAMERA_SENSOR_I2C_TYPE_BYTE;
-	reg_setting.data_type = CAMERA_SENSOR_I2C_TYPE_WORD;
-
-	rc = camera_io_dev_write(&a_ctrl->io_master_info, &reg_setting);
-	if (rc < 0)
-		CAM_ERR(CAM_ACTUATOR,
-			"Failed to random write 0x0000 I2C settings: %d",
-			rc);
-	msleep(40);
-
-	memset(reg_setting.reg_setting, 0, sizeof(struct cam_sensor_i2c_reg_array));
-	size = 0;
-	rc = 0;
-
-	/* SET Standby Mode */
-	reg_setting.reg_setting[size].reg_addr = 0x02;
-	reg_setting.reg_setting[size].reg_data = 0x40;
-	size++;
-
-
-	reg_setting.size = size;
-	reg_setting.addr_type = CAMERA_SENSOR_I2C_TYPE_BYTE;
-	reg_setting.data_type = CAMERA_SENSOR_I2C_TYPE_BYTE;
-	rc = camera_io_dev_write(&a_ctrl->io_master_info, &reg_setting);
-	if (rc < 0)
-		CAM_ERR(CAM_ACTUATOR,
-			"Failed to random write 0x40 I2C settings: %d",
-			rc);
-	usleep_range(1000, 1000);
-	memset(reg_setting.reg_setting, 0, sizeof(struct cam_sensor_i2c_reg_array));
-	size = 0;
-	rc = 0;
-
-	/* SET Sleep Mode */
-	reg_setting.reg_setting[size].reg_addr = 0x02;
-	reg_setting.reg_setting[size].reg_data = 0x20;
-	size++;
-
-	reg_setting.size = size;
-	reg_setting.addr_type = CAMERA_SENSOR_I2C_TYPE_BYTE;
-	reg_setting.data_type = CAMERA_SENSOR_I2C_TYPE_BYTE;
-
-	rc = camera_io_dev_write(&a_ctrl->io_master_info,
-		&reg_setting);
-	if (rc < 0)
-		CAM_ERR(CAM_ACTUATOR,
-			"Failed to random write 0x20 I2C settings: %d",
-			rc);
-
-	if (reg_setting.reg_setting) {
-		kfree(reg_setting.reg_setting);
-		reg_setting.reg_setting = NULL;
-	}
-	CAM_INFO(CAM_ACTUATOR, " Exit ");
-
-	return rc;
-}
-
-
-
-/***** To wake up actuator after soft landing AK7377 *****/
-int16_t cam_actuator_to_wakeup(struct cam_actuator_ctrl_t *a_ctrl)
-{
-	struct cam_sensor_i2c_reg_setting reg_setting;
-	int rc = 0;
-	int size = 0;
-
-	memset(&reg_setting, 0, sizeof(reg_setting));
-	if (a_ctrl == NULL) {
-		CAM_ERR(CAM_ACTUATOR, "failed. a_ctrl is NULL");
-		return -EINVAL;
-	}
-
-	reg_setting.reg_setting = kmalloc(sizeof(struct cam_sensor_i2c_reg_array) * 4, GFP_KERNEL);
-	if (!reg_setting.reg_setting) {
-		return -ENOMEM;
-	}
-	memset(reg_setting.reg_setting, 0, sizeof(struct cam_sensor_i2c_reg_array));
-
-	/* SET Standby Mode */
-	reg_setting.reg_setting[size].reg_addr = 0x02;
-	reg_setting.reg_setting[size].reg_data = 0x40;
-	size++;
-
-	reg_setting.size = size;
-	reg_setting.addr_type = CAMERA_SENSOR_I2C_TYPE_BYTE;
-	reg_setting.data_type = CAMERA_SENSOR_I2C_TYPE_BYTE;
-	rc = camera_io_dev_write(&a_ctrl->io_master_info, &reg_setting);
-	if (rc < 0)
-		CAM_ERR(CAM_ACTUATOR,
-			"Failed to random write 0x40 I2C settings: %d",
-			rc);
-	usleep_range(1000, 1000);
-
-	memset(reg_setting.reg_setting, 0, sizeof(struct cam_sensor_i2c_reg_array));
-	size = 0;
-	rc = 0;
-
-	/* SET Active Mode */
-	reg_setting.reg_setting[size].reg_addr = 0x02;
-	reg_setting.reg_setting[size].reg_data = 0x00;
-	size++;
-
-	reg_setting.size = size;
-	reg_setting.addr_type = CAMERA_SENSOR_I2C_TYPE_BYTE;
-	reg_setting.data_type = CAMERA_SENSOR_I2C_TYPE_BYTE;
-
-	rc = camera_io_dev_write(&a_ctrl->io_master_info,
-		&reg_setting);
-	if (rc < 0)
-		CAM_ERR(CAM_ACTUATOR,
-			"Failed to random write 0x00 I2C settings: %d",
-			rc);
-
-	if (reg_setting.reg_setting) {
-		kfree(reg_setting.reg_setting);
-		reg_setting.reg_setting = NULL;
-	}
-	return rc;
-}
-#endif
-
-#if defined(CONFIG_SAMSUNG_OIS_MCU_STM32)
-/***** for only ois selftest , set the actuator initial position to 256 *****/
-int16_t cam_actuator_move_for_ois_test(struct cam_actuator_ctrl_t *a_ctrl)
-{
-	struct cam_sensor_i2c_reg_setting reg_setting;
-	int rc = 0;
-	int size = 0;
-
-	memset(&reg_setting, 0, sizeof(reg_setting));
-	if (a_ctrl == NULL) {
-		CAM_ERR(CAM_ACTUATOR, "failed. a_ctrl is NULL");
-		return -EINVAL;
-	}
-
-	reg_setting.reg_setting = kmalloc(sizeof(struct cam_sensor_i2c_reg_array) * 4, GFP_KERNEL);
-	if (!reg_setting.reg_setting) {
-		return -ENOMEM;
-	}
-	memset(reg_setting.reg_setting, 0, sizeof(struct cam_sensor_i2c_reg_array));
-
-#if defined(CONFIG_SEC_D2XQ_PROJECT) || defined(CONFIG_SEC_D2Q_PROJECT) || defined(CONFIG_SEC_D1Q_PROJECT)\
-	|| defined(CONFIG_SEC_D2XQ2_PROJECT)
-	/* Init setting for ak7377 */
-	/* SET Standby Mode */
-	reg_setting.reg_setting[size].reg_addr = 0x02;
-	reg_setting.reg_setting[size].reg_data = 0x40;
-	reg_setting.reg_setting[size].delay = 2000;
-	size++;
-#endif
-
-	/* SET Position MSB - 0x00 */
-	reg_setting.reg_setting[size].reg_addr = 0x00;
-	reg_setting.reg_setting[size].reg_data = 0x80;
-	size++;
-
-	/* SET Position LSB - 0x00 */
-	reg_setting.reg_setting[size].reg_addr = 0x01;
-	reg_setting.reg_setting[size].reg_data = 0x00;
-	size++;
-
-	/* SET Active Mode */
-	reg_setting.reg_setting[size].reg_addr = 0x02;
-	reg_setting.reg_setting[size].reg_data = 0x00;
-	size++;
-
-	reg_setting.size = size;
-	reg_setting.addr_type = CAMERA_SENSOR_I2C_TYPE_BYTE;
-	reg_setting.data_type = CAMERA_SENSOR_I2C_TYPE_BYTE;
-
-	rc = camera_io_dev_write(&a_ctrl->io_master_info,
-		&reg_setting);
-	if (rc < 0)
-		CAM_ERR(CAM_ACTUATOR,
-			"Failed to random write I2C settings: %d",
-			rc);
-
-	if (reg_setting.reg_setting) {
-		kfree(reg_setting.reg_setting);
-		reg_setting.reg_setting = NULL;
-	}
-
-	return rc;
-}
-#endif
-
 #if defined(CONFIG_SAMSUNG_OIS_RUMBA_S4)
 /***** for only ois selftest , set the actuator initial position to 256 *****/
 int16_t cam_actuator_move_for_ois_test(struct cam_actuator_ctrl_t *a_ctrl)

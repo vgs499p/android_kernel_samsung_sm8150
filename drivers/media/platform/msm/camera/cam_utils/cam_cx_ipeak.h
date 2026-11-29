@@ -1,4 +1,4 @@
-/* Copyright (c) 2017, The Linux Foundation. All rights reserved.
+/* Copyright (c) 2018, The Linux Foundation. All rights reserved.
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 2 and
@@ -10,17 +10,17 @@
  * GNU General Public License for more details.
  */
 
-#ifndef _CAM_APERTURE_SOC_H_
-#define _CAM_APERTURE_SOC_H_
+#ifndef _CAM_CX_IPEAK_H_
+#define _CAM_CX_IPEAK_H_
 
-#include "cam_aperture_dev.h"
+#include <linux/clk/qcom.h>
+#include <soc/qcom/cx_ipeak.h>
+#include "cam_io_util.h"
 
-/**
- * @a_ctrl: Aperture ctrl structure
- *
- * This API parses aperture device tree
- */
-int cam_aperture_parse_dt(struct cam_aperture_ctrl_t *a_ctrl,
-	struct device *dev);
+int cam_cx_ipeak_register_cx_ipeak(struct cam_hw_soc_info *soc_info);
 
-#endif /* _CAM_APERTURE_SOC_H_ */
+int cam_cx_ipeak_update_vote_cx_ipeak(struct cam_hw_soc_info *soc_info,
+	int32_t apply_level);
+int cam_cx_ipeak_unvote_cx_ipeak(struct cam_hw_soc_info *soc_info);
+
+#endif /* _CAM_CX_IPEAK_H_ */

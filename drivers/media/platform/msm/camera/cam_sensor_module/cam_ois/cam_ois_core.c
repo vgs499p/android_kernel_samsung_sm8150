@@ -19,36 +19,13 @@
 #include "cam_debug_util.h"
 #include "cam_res_mgr_api.h"
 #include "cam_common_util.h"
+#include "cam_packet_util.h"
 
-#if defined(CONFIG_SAMSUNG_OIS_MCU_STM32)
-#include "cam_ois_mcu_stm32g.h"
-#elif defined(CONFIG_SAMSUNG_OIS_RUMBA_S4)
+#if defined(CONFIG_SAMSUNG_OIS_RUMBA_S4)
 #include "cam_ois_rumba_s4.h"
-#endif
-#if defined(CONFIG_SAMSUNG_OIS_MCU_STM32) || defined(CONFIG_SAMSUNG_OIS_RUMBA_S4)
 #include "cam_ois_thread.h"
 #include <linux/slab.h>
-
 extern int ois_reset_register(struct ois_sensor_interface *ois);
-#if defined(CONFIG_SEC_A82XQ_PROJECT)
-static struct cam_sensor_power_setting default_power_setting[] =
-{
-	//seq_type,		seq_val,	config_val,	delay,
-	{SENSOR_VAF,            CAM_VAF,        1,      	0,      {}},
-	{SENSOR_CUSTOM_GPIO2,	CAM_VREG_MAX,	1,		    10,	    {}},
-	{SENSOR_RESET,		    CAM_VREG_MAX,	1,		    14,	    {}},
-	{SENSOR_CUSTOM_GPIO1,	CAM_VREG_MAX,	0,		    1,	    {}},
-};
-
-static struct cam_sensor_power_setting default_power_down_setting[] =
-{
-	//seq_type,		seq_val,	config_val,	delay,
-	{SENSOR_CUSTOM_GPIO1,	CAM_VREG_MAX,	0,		    0,	    {}},
-	{SENSOR_RESET,		    CAM_VREG_MAX,	0,		    0,	    {}},
-	{SENSOR_CUSTOM_GPIO2,	CAM_VREG_MAX,	0,		    0,	    {}},
-	{SENSOR_VAF,            CAM_VAF,        0,      	0,      {}},
-};
-#endif
 #endif
 
 int32_t cam_ois_construct_default_power_setting(
@@ -59,7 +36,7 @@ int32_t cam_ois_construct_default_power_setting(
 	power_info->power_setting_size = 1;
 	power_info->power_setting =
 		(struct cam_sensor_power_setting *)
-		kzalloc(sizeof(struct cam_sensor_power_setting) * MAX_POWER_CONFIG,
+		kzalloc(sizeof(struct cam_sensor_power_setting)* MAX_POWER_CONFIG,
 			GFP_KERNEL);
 	if (!power_info->power_setting)
 		return -ENOMEM;
@@ -83,61 +60,6 @@ int32_t cam_ois_construct_default_power_setting(
 	power_info->power_down_setting[0].seq_val = CAM_VAF;
 	power_info->power_down_setting[0].config_val = 0;
 
-#if defined(CONFIG_SAMSUNG_OIS_MCU_STM32)
-#if defined(CONFIG_SEC_A82XQ_PROJECT)
-    memcpy(power_info->power_setting, default_power_setting, sizeof(default_power_setting));
-    power_info->power_setting_size = ARRAY_SIZE(default_power_setting);
-
-    memcpy(power_info->power_down_setting, default_power_down_setting, sizeof(default_power_down_setting));
-    power_info->power_down_setting_size = ARRAY_SIZE(default_power_down_setting);
-#else
-	power_info->power_setting_size = 5;
-
-	power_info->power_setting[0].seq_type = SENSOR_VDIG;
-	power_info->power_setting[0].seq_val = CAM_VDIG;
-	power_info->power_setting[0].config_val = 1;
-	power_info->power_setting[0].delay = 1;
-
-	power_info->power_setting[1].seq_type = SENSOR_VAF;
-	power_info->power_setting[1].seq_val = CAM_VAF;
-	power_info->power_setting[1].config_val = 1;
-	power_info->power_setting[1].delay = 1;
-
-	power_info->power_setting[2].seq_type = SENSOR_VIO;
-	power_info->power_setting[2].seq_val = CAM_VIO;
-	power_info->power_setting[2].config_val = 1;
-	power_info->power_setting[2].delay = 1;
-
-	power_info->power_setting[3].seq_type = SENSOR_RESET;
-	power_info->power_setting[3].config_val = 1;
-	power_info->power_setting[3].delay = 10;
-
-	power_info->power_setting[4].seq_type = SENSOR_CUSTOM_GPIO1;
-	power_info->power_setting[4].config_val = 0;
-	power_info->power_setting[4].delay = 1;
-
-	power_info->power_down_setting_size = 5;
-
-	power_info->power_down_setting[0].seq_type = SENSOR_RESET;
-	power_info->power_down_setting[0].config_val = 0;
-
-	power_info->power_down_setting[1].seq_type = SENSOR_CUSTOM_GPIO1;
-	power_info->power_down_setting[1].config_val = 0;
-
-	power_info->power_down_setting[2].seq_type = SENSOR_VIO;
-	power_info->power_down_setting[2].seq_val = CAM_VIO;
-	power_info->power_down_setting[2].config_val = 0;
-
-	power_info->power_down_setting[3].seq_type = SENSOR_VAF;
-	power_info->power_down_setting[3].seq_val = CAM_VAF;
-	power_info->power_down_setting[3].config_val = 0;
-
-	power_info->power_down_setting[4].seq_type = SENSOR_VDIG;
-	power_info->power_down_setting[4].seq_val = CAM_VDIG;
-	power_info->power_down_setting[4].config_val = 0;
-#endif
-#endif
-
 #if defined(CONFIG_SAMSUNG_OIS_RUMBA_S4)
 	power_info->power_setting_size = 6;
 
@@ -146,25 +68,24 @@ int32_t cam_ois_construct_default_power_setting(
 	power_info->power_setting[0].config_val = 1;
 	power_info->power_setting[0].delay = 1;
 
-	power_info->power_setting[1].seq_type = SENSOR_CUSTOM_REG1;
-	power_info->power_setting[1].seq_val = CAM_V_CUSTOM1;
+	power_info->power_setting[1].seq_type = SENSOR_CUSTOM_GPIO1;
 	power_info->power_setting[1].config_val = 1;
 	power_info->power_setting[1].delay = 1;
 
-	power_info->power_setting[2].seq_type = SENSOR_CUSTOM_REG2;
-	power_info->power_setting[2].seq_val = CAM_V_CUSTOM2;
+	power_info->power_setting[2].seq_type = SENSOR_VDIG;
+	power_info->power_setting[2].seq_val = CAM_VDIG;
 	power_info->power_setting[2].config_val = 1;
 	power_info->power_setting[2].delay = 1;
-
-	power_info->power_setting[3].seq_type = SENSOR_CUSTOM_REG3;
-	power_info->power_setting[3].seq_val = CAM_V_CUSTOM3;
+	
+	power_info->power_setting[3].seq_type = SENSOR_CUSTOM_REG1;
+	power_info->power_setting[3].seq_val = CAM_V_CUSTOM1;
 	power_info->power_setting[3].config_val = 1;
 	power_info->power_setting[3].delay = 1;
-
+	
 	power_info->power_setting[4].seq_type = SENSOR_MCLK;
-	power_info->power_setting[4].seq_val = 0;
-	power_info->power_setting[4].config_val = 19200000;
-	power_info->power_setting[4].delay = 1;
+        power_info->power_setting[4].seq_val = 0;
+        power_info->power_setting[4].config_val = 24000000;
+        power_info->power_setting[4].delay = 1;
 
 	power_info->power_setting[5].seq_type = SENSOR_RESET;
 	power_info->power_setting[5].config_val = 1;
@@ -175,35 +96,30 @@ int32_t cam_ois_construct_default_power_setting(
 
 	power_info->power_down_setting[0].seq_type = SENSOR_RESET;
 	power_info->power_down_setting[0].config_val = 0;
-	power_info->power_down_setting[0].delay = 2;
+	power_info->power_down_setting[0].delay = 1;
 
-	power_info->power_down_setting[1].seq_type = SENSOR_MCLK;
-	power_info->power_down_setting[1].seq_val = 0;
-	power_info->power_down_setting[1].config_val = 0;
-	power_info->power_down_setting[1].delay = 1;
+        power_info->power_down_setting[1].seq_type = SENSOR_MCLK;
+        power_info->power_down_setting[1].seq_val = 0;
+        power_info->power_down_setting[1].config_val = 0;
+        power_info->power_down_setting[1].delay = 1;
 
 
-	power_info->power_down_setting[2].seq_type = SENSOR_CUSTOM_REG3;
-	power_info->power_down_setting[2].seq_val = CAM_V_CUSTOM3;
+	power_info->power_down_setting[2].seq_type = SENSOR_CUSTOM_REG1;
+	power_info->power_down_setting[2].seq_val = CAM_V_CUSTOM1;
 	power_info->power_down_setting[2].config_val = 0;
-	power_info->power_down_setting[2].delay = 1;
 
-	power_info->power_down_setting[3].seq_type = SENSOR_CUSTOM_REG2;
-	power_info->power_down_setting[3].seq_val = CAM_V_CUSTOM2;
+	power_info->power_down_setting[3].seq_type = SENSOR_VDIG;
+	power_info->power_down_setting[3].seq_val = CAM_VDIG;
 	power_info->power_down_setting[3].config_val = 0;
-	power_info->power_down_setting[3].delay = 1;
 
-	power_info->power_down_setting[4].seq_type = SENSOR_CUSTOM_REG1;
-	power_info->power_down_setting[4].seq_val = CAM_V_CUSTOM1;
+	power_info->power_down_setting[4].seq_type = SENSOR_CUSTOM_GPIO1;
 	power_info->power_down_setting[4].config_val = 0;
-	power_info->power_down_setting[4].delay = 1;
-
+	
 	power_info->power_down_setting[5].seq_type = SENSOR_VIO;
 	power_info->power_down_setting[5].seq_val = CAM_VIO;
 	power_info->power_down_setting[5].config_val = 0;
-
+	
 #endif
-
 	return rc;
 
 free_power_settings:
@@ -227,7 +143,7 @@ static int cam_ois_get_dev_handle(struct cam_ois_ctrl_t *o_ctrl,
 	struct cam_sensor_acquire_dev    ois_acq_dev;
 	struct cam_create_dev_hdl        bridge_params;
 	struct cam_control              *cmd = (struct cam_control *)arg;
-#if defined(CONFIG_SAMSUNG_OIS_MCU_STM32) || defined(CONFIG_SAMSUNG_OIS_RUMBA_S4)
+#if defined(CONFIG_SAMSUNG_OIS_RUMBA_S4)
 	int i = 0, idx = -1;
 
 	if (o_ctrl->bridge_cnt >= MAX_BRIDGE_COUNT) {
@@ -258,7 +174,7 @@ static int cam_ois_get_dev_handle(struct cam_ois_ctrl_t *o_ctrl,
 		return -EFAULT;
 
 	bridge_params.session_hdl = ois_acq_dev.session_handle;
-#if defined(CONFIG_SAMSUNG_OIS_MCU_STM32) || defined(CONFIG_SAMSUNG_OIS_RUMBA_S4)
+#if defined(CONFIG_SAMSUNG_OIS_RUMBA_S4)
 	bridge_params.ops = &o_ctrl->bridge_intf[idx].ops;
 #else
 	bridge_params.ops = &o_ctrl->bridge_intf.ops;
@@ -267,11 +183,9 @@ static int cam_ois_get_dev_handle(struct cam_ois_ctrl_t *o_ctrl,
 	bridge_params.media_entity_flag = 0;
 	bridge_params.priv = o_ctrl;
 
-	bridge_params.dev_id = CAM_OIS;
-
 	ois_acq_dev.device_handle =
 		cam_create_device_hdl(&bridge_params);
-#if defined(CONFIG_SAMSUNG_OIS_MCU_STM32) || defined(CONFIG_SAMSUNG_OIS_RUMBA_S4)
+#if defined(CONFIG_SAMSUNG_OIS_RUMBA_S4)
 	o_ctrl->bridge_intf[idx].device_hdl = ois_acq_dev.device_handle;
 	o_ctrl->bridge_intf[idx].session_hdl = ois_acq_dev.session_handle;
 	o_ctrl->bridge_cnt++;
@@ -289,7 +203,7 @@ static int cam_ois_get_dev_handle(struct cam_ois_ctrl_t *o_ctrl,
 	return 0;
 }
 
-#if defined(CONFIG_SAMSUNG_OIS_MCU_STM32) || defined(CONFIG_SAMSUNG_OIS_RUMBA_S4)
+#if defined(CONFIG_SAMSUNG_OIS_RUMBA_S4)
 /**
  * cam_ois_release_dev_handle - get device handle
  * @o_ctrl:     ctrl structure
@@ -298,7 +212,7 @@ static int cam_ois_get_dev_handle(struct cam_ois_ctrl_t *o_ctrl,
  * Returns success or failure
  */
 static int cam_ois_release_dev_handle(struct cam_ois_ctrl_t *o_ctrl,
-	void *arg)
+				      void *arg)
 {
 	struct cam_control				*cmd = (struct cam_control *)arg;
 	struct cam_sensor_release_dev	 ois_rel_dev;
@@ -350,9 +264,11 @@ int cam_ois_power_up(struct cam_ois_ctrl_t *o_ctrl)
 		return -EINVAL;
 	}
 
-#if defined(CONFIG_SAMSUNG_OIS_MCU_STM32) || defined(CONFIG_SAMSUNG_OIS_RUMBA_S4)
-	if (o_ctrl->is_power_up)
-		return 0;
+#if defined(CONFIG_SAMSUNG_OIS_RUMBA_S4)
+	if (o_ctrl->is_power_up){
+            CAM_ERR(CAM_OIS,"Powerup is already done");
+	    return 0;
+        }
 #endif
 
 	soc_private =
@@ -406,7 +322,7 @@ int cam_ois_power_up(struct cam_ois_ctrl_t *o_ctrl)
 	if (rc)
 		CAM_ERR(CAM_OIS, "cci_init failed: rc: %d", rc);
 
-#if defined(CONFIG_SAMSUNG_OIS_MCU_STM32) || defined(CONFIG_SAMSUNG_OIS_RUMBA_S4)
+#if defined(CONFIG_SAMSUNG_OIS_RUMBA_S4)
 	o_ctrl->is_power_up = true;
 #endif
 
@@ -432,17 +348,9 @@ int cam_ois_power_down(struct cam_ois_ctrl_t *o_ctrl)
 		return -EINVAL;
 	}
 
-#if defined(CONFIG_SAMSUNG_OIS_MCU_STM32) || defined(CONFIG_SAMSUNG_OIS_RUMBA_S4)
+#if defined(CONFIG_SAMSUNG_OIS_RUMBA_S4)
 	if (!o_ctrl->is_power_up)
 		return 0;
-
-	rc = cam_ois_i2c_write(o_ctrl, 0x0000, 0x00, CAMERA_SENSOR_I2C_TYPE_WORD, CAMERA_SENSOR_I2C_TYPE_BYTE); //servo off
-	CAM_DBG(CAM_OIS, "SERVO OFF: Command");
-	if (rc < 0)
-		CAM_ERR(CAM_OIS, "SERVO OFF: I2C write fail");
-
-	msleep(10);
-
 	o_ctrl->is_power_up = false;
 	o_ctrl->is_servo_on = false;
 	o_ctrl->is_config = false;
@@ -459,8 +367,8 @@ int cam_ois_power_down(struct cam_ois_ctrl_t *o_ctrl)
 	}
 
 	CAM_INFO(CAM_OIS, "ABOUT TO POWER DOWN at slot:%d", soc_info->index);
-#if defined(CONFIG_SAMSUNG_FORCE_DISABLE_REGULATOR)
-	rc = cam_sensor_util_power_down(power_info, soc_info, FALSE);
+#if defined(CONFIG_SENSOR_RETENTION)
+	rc = cam_sensor_util_power_down(power_info, soc_info, 0);
 #else
 	rc = cam_sensor_util_power_down(power_info, soc_info);
 #endif
@@ -481,6 +389,8 @@ int cam_ois_apply_settings(struct cam_ois_ctrl_t *o_ctrl,
 	int32_t rc = 0;
 	uint32_t i, size;
 
+        CAM_DBG(CAM_OIS,"Enter");
+
 	if (o_ctrl == NULL || i2c_set == NULL) {
 		CAM_ERR(CAM_OIS, "Invalid Args");
 		return -EINVAL;
@@ -494,17 +404,17 @@ int cam_ois_apply_settings(struct cam_ois_ctrl_t *o_ctrl,
 	list_for_each_entry(i2c_list,
 		&(i2c_set->list_head), list) {
 		if (i2c_list->op_code ==  CAM_SENSOR_I2C_WRITE_RANDOM) {
-#if defined(CONFIG_SAMSUNG_OIS_MCU_STM32) || defined(CONFIG_SAMSUNG_OIS_RUMBA_S4)
+#if defined(CONFIG_SAMSUNG_OIS_RUMBA_S4)
 			if ((i2c_list->i2c_settings.size == 1) &&
 				(i2c_list->i2c_settings.addr_type == CAMERA_SENSOR_I2C_TYPE_INVALID) &&
-				(i2c_list->i2c_settings.data_type == CAMERA_SENSOR_I2C_TYPE_INVALID)) {
+				(i2c_list->i2c_settings.data_type == CAMERA_SENSOR_I2C_TYPE_INVALID)){
                                  CAM_ERR(CAM_OIS,
                                         "INVALID addr type or data type");
-				continue;
-				}
+				 continue;
+                        }
 #endif
 
-#if defined(CONFIG_SAMSUNG_OIS_MCU_STM32) || defined(CONFIG_SAMSUNG_OIS_RUMBA_S4)
+#if defined(CONFIG_SAMSUNG_OIS_RUMBA_S4)
 			size = i2c_list->i2c_settings.size;
 			for (i = 0; i < size; i++) {
 				if (i2c_list->i2c_settings.reg_setting[i].reg_addr == 0x02) {
@@ -549,12 +459,12 @@ int cam_ois_apply_settings(struct cam_ois_ctrl_t *o_ctrl,
 }
 
 static int cam_ois_slaveInfo_pkt_parser(struct cam_ois_ctrl_t *o_ctrl,
-	uint32_t *cmd_buf)
+	uint32_t *cmd_buf, size_t len)
 {
 	int32_t rc = 0;
 	struct cam_cmd_ois_info *ois_info;
 
-	if (!o_ctrl || !cmd_buf) {
+	if (!o_ctrl || !cmd_buf || len < sizeof(struct cam_cmd_ois_info)) {
 		CAM_ERR(CAM_OIS, "Invalid Args");
 		return -EINVAL;
 	}
@@ -567,7 +477,8 @@ static int cam_ois_slaveInfo_pkt_parser(struct cam_ois_ctrl_t *o_ctrl,
 			ois_info->slave_addr >> 1;
 		o_ctrl->ois_fw_flag = ois_info->ois_fw_flag;
 		o_ctrl->is_ois_calib = ois_info->is_ois_calib;
-		memcpy(o_ctrl->ois_name, ois_info->ois_name, 32);
+		memcpy(o_ctrl->ois_name, ois_info->ois_name, OIS_NAME_LEN);
+		o_ctrl->ois_name[OIS_NAME_LEN - 1] = '\0';
 		o_ctrl->io_master_info.cci_client->retries = 3;
 		o_ctrl->io_master_info.cci_client->id_map = 0;
 		memcpy(&(o_ctrl->opcode), &(ois_info->opcode),
@@ -586,7 +497,7 @@ static int cam_ois_slaveInfo_pkt_parser(struct cam_ois_ctrl_t *o_ctrl,
 	return rc;
 }
 
-#if !defined(CONFIG_SAMSUNG_OIS_MCU_STM32) && !defined(CONFIG_SAMSUNG_OIS_RUMBA_S4)
+#if !defined(CONFIG_SAMSUNG_OIS_RUMBA_S4)
 static int cam_ois_fw_download(struct cam_ois_ctrl_t *o_ctrl)
 {
 	uint16_t                           total_bytes = 0;
@@ -598,7 +509,7 @@ static int cam_ois_fw_download(struct cam_ois_ctrl_t *o_ctrl)
 	const char                        *fw_name_coeff = NULL;
 	char                               name_prog[32] = {0};
 	char                               name_coeff[32] = {0};
-	struct device                     *dev = &(o_ctrl->pdev->dev);
+	struct device                     *dev = NULL;
 	struct cam_sensor_i2c_reg_setting  i2c_reg_setting;
 	struct page                       *page = NULL;
 
@@ -606,6 +517,8 @@ static int cam_ois_fw_download(struct cam_ois_ctrl_t *o_ctrl)
 		CAM_ERR(CAM_OIS, "Invalid Args");
 		return -EINVAL;
 	}
+
+	dev = &(o_ctrl->pdev->dev);
 
 	snprintf(name_coeff, 32, "%s.coeff", o_ctrl->ois_name);
 
@@ -728,13 +641,14 @@ static int cam_ois_pkt_parse(struct cam_ois_ctrl_t *o_ctrl, void *arg)
 	struct cam_cmd_buf_desc        *cmd_desc = NULL;
 	uintptr_t                       generic_pkt_addr;
 	size_t                          pkt_len;
+	size_t                          remain_len = 0;
 	struct cam_packet              *csl_packet = NULL;
 	size_t                          len_of_buff = 0;
 	uint32_t                       *offset = NULL, *cmd_buf;
 	struct cam_ois_soc_private     *soc_private =
 		(struct cam_ois_soc_private *)o_ctrl->soc_info.soc_private;
 	struct cam_sensor_power_ctrl_t  *power_info = &soc_private->power_info;
-#if defined(CONFIG_SAMSUNG_OIS_MCU_STM32) || defined(CONFIG_SAMSUNG_OIS_RUMBA_S4)
+#if defined(CONFIG_SAMSUNG_OIS_RUMBA_S4)
 	struct cam_ois_thread_msg_t    *msg = NULL;
 #endif
 
@@ -751,22 +665,35 @@ static int cam_ois_pkt_parse(struct cam_ois_ctrl_t *o_ctrl, void *arg)
 		return rc;
 	}
 
-	if (dev_config.offset > pkt_len) {
+	remain_len = pkt_len;
+	if ((sizeof(struct cam_packet) > pkt_len) ||
+		((size_t)dev_config.offset >= pkt_len -
+		sizeof(struct cam_packet))) {
 		CAM_ERR(CAM_OIS,
-			"offset is out of bound: off: %lld len: %zu",
-			dev_config.offset, pkt_len);
-		return -EINVAL;
+			"Inval cam_packet strut size: %zu, len_of_buff: %zu",
+			 sizeof(struct cam_packet), pkt_len);
+		rc = -EINVAL;
+		goto rel_pkt;
 	}
 
+	remain_len -= (size_t)dev_config.offset;
 	csl_packet = (struct cam_packet *)
 		(generic_pkt_addr + (uint32_t)dev_config.offset);
+
+	if (cam_packet_util_validate_packet(csl_packet,
+		remain_len)) {
+		CAM_ERR(CAM_OIS, "Invalid packet params");
+		rc = -EINVAL;
+		goto rel_pkt;
+	}
+
+
 	switch (csl_packet->header.op_code & 0xFFFFFF) {
 	case CAM_OIS_PACKET_OPCODE_INIT:
-#if defined(CONFIG_SAMSUNG_OIS_MCU_STM32) || defined(CONFIG_SAMSUNG_OIS_RUMBA_S4)
+#if defined(CONFIG_SAMSUNG_OIS_RUMBA_S4)
 		if (o_ctrl->is_config)
 			return rc;
 #endif
-
 		offset = (uint32_t *)&csl_packet->payload;
 		offset += (csl_packet->cmd_buf_offset / sizeof(uint32_t));
 		cmd_desc = (struct cam_cmd_buf_desc *)(offset);
@@ -780,25 +707,37 @@ static int cam_ois_pkt_parse(struct cam_ois_ctrl_t *o_ctrl, void *arg)
 			rc = cam_mem_get_cpu_buf(cmd_desc[i].mem_handle,
 				&generic_ptr, &len_of_buff);
 			if (rc < 0) {
-				CAM_ERR(CAM_OIS, "Failed to get cpu buf");
-				return rc;
+				CAM_ERR(CAM_OIS, "Failed to get cpu buf : 0x%x",
+					cmd_desc[i].mem_handle);
+				goto rel_pkt;
 			}
 			cmd_buf = (uint32_t *)generic_ptr;
 			if (!cmd_buf) {
 				CAM_ERR(CAM_OIS, "invalid cmd buf");
-				return -EINVAL;
+				rc = -EINVAL;
+				goto rel_cmd_buf;
 			}
+
+			if ((len_of_buff < sizeof(struct common_header)) ||
+				(cmd_desc[i].offset > (len_of_buff -
+				sizeof(struct common_header)))) {
+				CAM_ERR(CAM_OIS,
+					"Invalid length for sensor cmd");
+				rc = -EINVAL;
+				goto rel_cmd_buf;
+			}
+			remain_len = len_of_buff - cmd_desc[i].offset;
 			cmd_buf += cmd_desc[i].offset / sizeof(uint32_t);
 			cmm_hdr = (struct common_header *)cmd_buf;
 
 			switch (cmm_hdr->cmd_type) {
 			case CAMERA_SENSOR_CMD_TYPE_I2C_INFO:
 				rc = cam_ois_slaveInfo_pkt_parser(
-					o_ctrl, cmd_buf);
+					o_ctrl, cmd_buf, remain_len);
 				if (rc < 0) {
 					CAM_ERR(CAM_OIS,
 					"Failed in parsing slave info");
-					return rc;
+					goto rel_cmd_buf;
 				}
 				break;
 			case CAMERA_SENSOR_CMD_TYPE_PWR_UP:
@@ -808,18 +747,18 @@ static int cam_ois_pkt_parse(struct cam_ois_ctrl_t *o_ctrl, void *arg)
 				rc = cam_sensor_update_power_settings(
 					cmd_buf,
 					total_cmd_buf_in_bytes,
-					power_info);
+					power_info, remain_len);
 				if (rc) {
 					CAM_ERR(CAM_OIS,
 					"Failed: parse power settings");
-					return rc;
+					goto rel_cmd_buf;
 				}
 				break;
 			default:
 			if (o_ctrl->i2c_init_data.is_settings_valid == 0) {
 				CAM_DBG(CAM_OIS,
 				"Received init settings");
-#if defined(CONFIG_SAMSUNG_OIS_MCU_STM32) || defined(CONFIG_SAMSUNG_OIS_RUMBA_S4)
+#if defined(CONFIG_SAMSUNG_OIS_RUMBA_S4)
 				mutex_lock(&(o_ctrl->i2c_init_data_mutex));
 #endif
 				i2c_reg_settings =
@@ -830,13 +769,13 @@ static int cam_ois_pkt_parse(struct cam_ois_ctrl_t *o_ctrl, void *arg)
 					&o_ctrl->io_master_info,
 					i2c_reg_settings,
 					&cmd_desc[i], 1);
-#if defined(CONFIG_SAMSUNG_OIS_MCU_STM32) || defined(CONFIG_SAMSUNG_OIS_RUMBA_S4)
+#if defined(CONFIG_SAMSUNG_OIS_RUMBA_S4)
 				mutex_unlock(&(o_ctrl->i2c_init_data_mutex));
 #endif
 				if (rc < 0) {
 					CAM_ERR(CAM_OIS,
 					"init parsing failed: %d", rc);
-					return rc;
+					goto rel_cmd_buf;
 				}
 			} else if ((o_ctrl->is_ois_calib != 0) &&
 				(o_ctrl->i2c_calib_data.is_settings_valid ==
@@ -853,25 +792,28 @@ static int cam_ois_pkt_parse(struct cam_ois_ctrl_t *o_ctrl, void *arg)
 				if (rc < 0) {
 					CAM_ERR(CAM_OIS,
 						"Calib parsing failed: %d", rc);
-					return rc;
+					goto rel_cmd_buf;
 				}
 			}
 			break;
 			}
+			if (cam_mem_put_cpu_buf(cmd_desc[i].mem_handle))
+				CAM_WARN(CAM_OIS, "Failed to put cpu buf: 0x%x",
+					cmd_desc[i].mem_handle);
 		}
 
+                CAM_DBG(CAM_OIS, " OIS state %d", o_ctrl->cam_ois_state);
 		if (o_ctrl->cam_ois_state != CAM_OIS_CONFIG) {
 			rc = cam_ois_power_up(o_ctrl);
 			if (rc) {
 				CAM_ERR(CAM_OIS, " OIS Power up failed");
-				return rc;
+				goto rel_pkt;
 			}
 			o_ctrl->cam_ois_state = CAM_OIS_CONFIG;
 		}
 
-#if defined(CONFIG_SAMSUNG_OIS_MCU_STM32) || defined(CONFIG_SAMSUNG_OIS_RUMBA_S4)
+#if defined(CONFIG_SAMSUNG_OIS_RUMBA_S4)
 		o_ctrl->ois_mode = 0;
-
 		rc = cam_ois_thread_create(o_ctrl);
 		if (rc < 0) {
 			CAM_ERR(CAM_OIS, "Failed create OIS thread");
@@ -887,6 +829,7 @@ static int cam_ois_pkt_parse(struct cam_ois_ctrl_t *o_ctrl, void *arg)
 		memset(msg, 0, sizeof(struct cam_ois_thread_msg_t));
 		msg->msg_type = CAM_OIS_THREAD_MSG_START;
 		rc = cam_ois_thread_add_msg(o_ctrl, msg);
+
 		if (rc < 0) {
 			CAM_ERR(CAM_OIS, "Failed add msg to OIS thread");
 			goto pwr_dwn;
@@ -906,7 +849,6 @@ static int cam_ois_pkt_parse(struct cam_ois_ctrl_t *o_ctrl, void *arg)
 			CAM_ERR(CAM_OIS, "Cannot apply Init settings");
 			goto pwr_dwn;
 		}
-
 		if (o_ctrl->is_ois_calib) {
 			rc = cam_ois_apply_settings(o_ctrl,
 				&o_ctrl->i2c_calib_data);
@@ -931,17 +873,18 @@ static int cam_ois_pkt_parse(struct cam_ois_ctrl_t *o_ctrl, void *arg)
 #endif
 		break;
 	case CAM_OIS_PACKET_OPCODE_OIS_CONTROL:
+		CAM_ERR(CAM_OIS, "OIS CONTROL OPCODE");
 		if (o_ctrl->cam_ois_state < CAM_OIS_CONFIG) {
 			rc = -EINVAL;
 			CAM_WARN(CAM_OIS,
 				"Not in right state to control OIS: %d",
 				o_ctrl->cam_ois_state);
-			return rc;
+			goto rel_pkt;
 		}
 		offset = (uint32_t *)&csl_packet->payload;
 		offset += (csl_packet->cmd_buf_offset / sizeof(uint32_t));
 		cmd_desc = (struct cam_cmd_buf_desc *)(offset);
-#if defined(CONFIG_SAMSUNG_OIS_MCU_STM32) || defined(CONFIG_SAMSUNG_OIS_RUMBA_S4)
+#if defined(CONFIG_SAMSUNG_OIS_RUMBA_S4)
 		mutex_lock(&(o_ctrl->i2c_mode_data_mutex));
 #endif
 		i2c_reg_settings = &(o_ctrl->i2c_mode_data);
@@ -952,46 +895,65 @@ static int cam_ois_pkt_parse(struct cam_ois_ctrl_t *o_ctrl, void *arg)
 			cmd_desc, 1);
 		if (rc < 0) {
 			CAM_ERR(CAM_OIS, "OIS pkt parsing failed: %d", rc);
-#if defined(CONFIG_SAMSUNG_OIS_MCU_STM32) || defined(CONFIG_SAMSUNG_OIS_RUMBA_S4)
-			mutex_unlock(&(o_ctrl->i2c_mode_data_mutex));
-#endif
-			return rc;
+			goto rel_pkt;
 		}
+		CAM_DBG(CAM_OIS,"Added I2C Packet");
 
-#if defined(CONFIG_SAMSUNG_OIS_MCU_STM32) || defined(CONFIG_SAMSUNG_OIS_RUMBA_S4)
-		msg = kmalloc(sizeof(struct cam_ois_thread_msg_t), GFP_KERNEL);
-		if (msg == NULL) {
-			CAM_ERR(CAM_OIS, "Failed alloc memory for msg, Out of memory");
-			return -ENOMEM;
+#if defined(CONFIG_SAMSUNG_OIS_RUMBA_S4)
+		if(list_empty(&(o_ctrl->list_head_thread.list))) {
+			msg = kmalloc(sizeof(struct cam_ois_thread_msg_t), GFP_KERNEL);
+			if (msg == NULL) {
+				CAM_ERR(CAM_OIS, "Failed alloc memory for msg, Out of memory");
+				return -ENOMEM;
+			}
+
+			memset(msg, 0, sizeof(struct cam_ois_thread_msg_t));
+			msg->i2c_reg_settings = i2c_reg_settings;
+			msg->msg_type = CAM_OIS_THREAD_MSG_APPLY_SETTING;
+			CAM_DBG(CAM_OIS,"Sending message");
+			rc = cam_ois_thread_add_msg(o_ctrl, msg);
+			if (rc < 0)
+				CAM_ERR(CAM_OIS, "Failed add msg to OIiS thread");
 		}
-
-		memset(msg, 0, sizeof(struct cam_ois_thread_msg_t));
-		msg->i2c_reg_settings = i2c_reg_settings;
-		msg->msg_type = CAM_OIS_THREAD_MSG_APPLY_SETTING;
-		rc = cam_ois_thread_add_msg(o_ctrl, msg);
-		if (rc < 0)
-			CAM_ERR(CAM_OIS, "Failed add msg to OIS thread");
-
+#if defined(CONFIG_SAMSUNG_OIS_RUMBA_S4)
 		mutex_unlock(&(o_ctrl->i2c_mode_data_mutex));
+#endif
 #else
 		rc = cam_ois_apply_settings(o_ctrl, i2c_reg_settings);
 		if (rc < 0) {
 			CAM_ERR(CAM_OIS, "Cannot apply mode settings");
-			return rc;
+			goto rel_pkt;
 		}
 
 		rc = delete_request(i2c_reg_settings);
-		if (rc < 0)
+		if (rc < 0) {
 			CAM_ERR(CAM_OIS,
 				"Fail deleting Mode data: rc: %d", rc);
+			goto rel_pkt;
+		}
 #endif
 		break;
 	default:
-		break;
+		CAM_ERR(CAM_OIS, "Invalid Opcode: %d",
+			(csl_packet->header.op_code & 0xFFFFFF));
+		rc = -EINVAL;
+		goto rel_pkt;
 	}
-	return rc;
+
+	if (!rc)
+		goto rel_pkt;
+
+rel_cmd_buf:
+	if (cam_mem_put_cpu_buf(cmd_desc[i].mem_handle))
+		CAM_WARN(CAM_OIS, "Failed to put cpu buf: 0x%x",
+			cmd_desc[i].mem_handle);
 pwr_dwn:
 	cam_ois_power_down(o_ctrl);
+rel_pkt:
+	if (cam_mem_put_cpu_buf(dev_config.packet_handle))
+		CAM_WARN(CAM_OIS, "Fail in put buffer: 0x%x",
+			dev_config.packet_handle);
+
 	return rc;
 }
 
@@ -1000,9 +962,8 @@ void cam_ois_shutdown(struct cam_ois_ctrl_t *o_ctrl)
 	int rc = 0;
 	struct cam_ois_soc_private *soc_private =
 		(struct cam_ois_soc_private *)o_ctrl->soc_info.soc_private;
-	struct cam_sensor_power_ctrl_t *power_info =
-		&soc_private->power_info;
-#if defined(CONFIG_SAMSUNG_OIS_MCU_STM32) || defined(CONFIG_SAMSUNG_OIS_RUMBA_S4)
+	struct cam_sensor_power_ctrl_t *power_info = &soc_private->power_info;
+#if defined(CONFIG_SAMSUNG_OIS_RUMBA_S4)
 	int i = 0;
 #endif
 
@@ -1010,12 +971,8 @@ void cam_ois_shutdown(struct cam_ois_ctrl_t *o_ctrl)
 		return;
 
 	if (o_ctrl->cam_ois_state >= CAM_OIS_CONFIG) {
-#if defined(CONFIG_SAMSUNG_OIS_MCU_STM32) || defined(CONFIG_SAMSUNG_OIS_RUMBA_S4)
+#if defined(CONFIG_SAMSUNG_OIS_RUMBA_S4)
 		cam_ois_thread_destroy(o_ctrl);
-#if defined(CONFIG_SAMSUNG_APERTURE_MULTI_MODE)
-		o_ctrl->ois_mode = 0;
-		cam_ois_set_ois_mode(o_ctrl, 0x00);
-		usleep_range(2000, 3000);
 #endif
 		rc = cam_ois_power_down(o_ctrl);
 		if (rc < 0)
@@ -1024,6 +981,7 @@ void cam_ois_shutdown(struct cam_ois_ctrl_t *o_ctrl)
 	}
 
 	if (o_ctrl->cam_ois_state >= CAM_OIS_ACQUIRE) {
+#if defined(CONFIG_SAMSUNG_OIS_RUMBA_S4)		
 		for (i = (o_ctrl->bridge_cnt - 1); i >= 0; i--) {
 			if (o_ctrl->bridge_intf[i].device_hdl == -1)
 				continue;
@@ -1113,7 +1071,7 @@ int cam_ois_driver_cmd(struct cam_ois_ctrl_t *o_ctrl, void *arg)
 			goto release_mutex;
 		}
 
-#if defined(CONFIG_SAMSUNG_OIS_MCU_STM32) || defined(CONFIG_SAMSUNG_OIS_RUMBA_S4)
+#if defined(CONFIG_SAMSUNG_OIS_RUMBA_S4)
 		rc = cam_ois_check_fw(o_ctrl);
 		if (rc < 0) {
 			CAM_ERR(CAM_OIS, "Failed check fw");
@@ -1131,7 +1089,7 @@ int cam_ois_driver_cmd(struct cam_ois_ctrl_t *o_ctrl, void *arg)
 			goto release_mutex;
 		}
 
-#if defined(CONFIG_SAMSUNG_OIS_MCU_STM32) || defined(CONFIG_SAMSUNG_OIS_RUMBA_S4)
+#if defined(CONFIG_SAMSUNG_OIS_RUMBA_S4)
 		if (o_ctrl->bridge_cnt > 1)
 			goto release_mutex;
 #endif
@@ -1140,11 +1098,11 @@ int cam_ois_driver_cmd(struct cam_ois_ctrl_t *o_ctrl, void *arg)
 		break;
 	case CAM_START_DEV:
 		CAM_INFO(CAM_OIS, "CAM_START_DEV");
-#if defined(CONFIG_SAMSUNG_OIS_MCU_STM32) || defined(CONFIG_SAMSUNG_OIS_RUMBA_S4)
+#if defined(CONFIG_SAMSUNG_OIS_RUMBA_S4)
 		o_ctrl->start_cnt++;
 #endif
 		if (o_ctrl->cam_ois_state != CAM_OIS_CONFIG) {
-#if defined(CONFIG_SAMSUNG_OIS_MCU_STM32) || defined(CONFIG_SAMSUNG_OIS_RUMBA_S4)
+#if defined(CONFIG_SAMSUNG_OIS_RUMBA_S4)
 			rc = 0;
 #else
 			rc = -EINVAL;
@@ -1166,7 +1124,12 @@ int cam_ois_driver_cmd(struct cam_ois_ctrl_t *o_ctrl, void *arg)
 		break;
 	case CAM_RELEASE_DEV:
 		CAM_INFO(CAM_OIS, "CAM_RELEASE_DEV");
-#if defined(CONFIG_SAMSUNG_OIS_MCU_STM32) || defined(CONFIG_SAMSUNG_OIS_RUMBA_S4)
+#if defined(CONFIG_SAMSUNG_OIS_RUMBA_S4)
+		rc = cam_ois_i2c_write(o_ctrl, 0x0000, 0x00,CAMERA_SENSOR_I2C_TYPE_WORD, CAMERA_SENSOR_I2C_TYPE_BYTE); //servo off
+		CAM_DBG(CAM_OIS, "SERVO OFF: Command");
+		if (rc < 0)
+			CAM_ERR(CAM_OIS, "SERVO OFF: I2C write fail");
+
 		rc = cam_ois_release_dev_handle(o_ctrl, arg);
 		if (rc < 0) {
 			CAM_ERR(CAM_OIS, "destroying the device hdl");
@@ -1177,17 +1140,6 @@ int cam_ois_driver_cmd(struct cam_ois_ctrl_t *o_ctrl, void *arg)
 			goto release_mutex;
 
 		cam_ois_thread_destroy(o_ctrl);
-#if defined(CONFIG_SAMSUNG_OIS_RUMBA_S4)
-		rc = cam_ois_i2c_write(o_ctrl, 0x0000, 0x00,CAMERA_SENSOR_I2C_TYPE_WORD, CAMERA_SENSOR_I2C_TYPE_BYTE); //servo off
-		CAM_DBG(CAM_OIS, "SERVO OFF: Command");
-		if (rc < 0)
-			CAM_ERR(CAM_OIS, "SERVO OFF: I2C write fail");
-#endif
-		o_ctrl->ois_mode = 0;
-#if defined(CONFIG_SAMSUNG_APERTURE_MULTI_MODE)
-		cam_ois_set_ois_mode(o_ctrl, 0x00);
-		usleep_range(2000, 3000);
-#endif
 
 		if (o_ctrl->cam_ois_state == CAM_OIS_CONFIG) {
 			rc = cam_ois_power_down(o_ctrl);
@@ -1247,7 +1199,7 @@ int cam_ois_driver_cmd(struct cam_ois_ctrl_t *o_ctrl, void *arg)
 		break;
 	case CAM_STOP_DEV:
 		CAM_INFO(CAM_OIS, "CAM_STOP_DEV");
-#if defined(CONFIG_SAMSUNG_OIS_MCU_STM32) || defined(CONFIG_SAMSUNG_OIS_RUMBA_S4)
+#if defined(CONFIG_SAMSUNG_OIS_RUMBA_S4)
 		if (o_ctrl->start_cnt > 0)
 			o_ctrl->start_cnt--;
 

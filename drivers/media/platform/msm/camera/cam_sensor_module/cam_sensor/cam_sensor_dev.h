@@ -126,7 +126,6 @@ struct cam_sensor_ctrl_t {
 	u32 mipi_clock_index_new;
 	u32 mipi_clock_index_cur;
 	const struct cam_mipi_sensor_mode *mipi_info;
-	uint8_t sensor_mode;
 #endif
 };
 
